@@ -96,3 +96,16 @@ Run `pnpm test:storage:mongodb` and, after `pnpm build`, `pnpm test:package:mong
 With matched v0.3 browser/host readers, opt in to shared palette colors by returning `commentColors: true` in the existing capabilities object. Create/reply validate the six supported `CommentColor` values and store them as optional fields in existing JSON records; no destructive schema migration is required. JSON/Markdown exports and imports retain them. Legacy hosts without the flag keep uncolored writes. Older strict v2 readers cannot read colored snapshots, so upgrade paired readers before enabling the flag or importing colors.
 
 For an explicitly public review host, `createAnonymousIdentity()` returns a random ID and a friendly generated display name. Call it once and retain the identity in your existing protected visitor session, rather than generating a new identity on each request. Your host may accept a self-chosen display name or restore its generated default, with the same scope policy, input validation and mutation protection as other host actions. Names are not unique and grant no permissions. Never accept a supplied author ID as authentication. The browser callback `onDisplayNameChange(name, signal)` is an optional UI hook into your own profile endpoint.
+
+## Comment editing, reactions, rich text, search and notifications
+
+Return any of `editing`, `reactions`, `richText`, `search` and `moderation` in the capabilities object to enable [ADR 0003](./dist/docs/decisions/0003-review-contract-v3.md) part A. `ReviewStore` then serves `editComment`, `deleteComment` (auditable tombstone), `react` and `search`, and the HTTP handler routes them; see the collaboration contract for exact semantics. Only authors may edit or delete their comments unless `moderation` is returned for that actor.
+
+```ts
+const store = new ReviewStore(backend, authorize, directory, {
+  onActivity: async event => queue.push(event), // after commit: created, replied, mentioned, assigned, status, edited, deleted
+  onActivityError: (error, event) => log.warn({error, kind: event.kind}), // a failing hook never rolls back feedback
+});
+```
+
+The hook is awaited before the response is sent; enqueue email, chat or in-app delivery rather than sending inline. Huddle never sends notifications itself. Search currently scans every store (at most 2,000 threads per request, resumed by cursor); no database text index is used yet.

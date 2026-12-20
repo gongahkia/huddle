@@ -113,3 +113,21 @@ it('fails a partially emitted download instead of appending a successful error d
   const handler = createHostHandler({...options,async api(request,signal) {return Object.assign(await api(request,signal),{async export() {return {filename:'review.json',contentType:'application/json',chunks:(async function*() {try {yield new TextEncoder().encode('{"complete":'); throw new Error('private storage failure');} finally {released = true;}})()};}});}});
   const response = await handler(request('/exports','POST',{scope:{workspace:'team',environments:['preview']},format:'json'})); await expect(response.text()).rejects.toBeDefined(); expect(released).toBe(true);
 });
+it('routes v3 comment edits, deletions, reactions and search through the browser adapter with CSRF and author checks',async () => {
+  const capabilities = {mentions:false,assignment:false,directory:false,editing:true,reactions:true,richText:true,search:true};
+  const handler = createHostHandler({...options,api(request) {const actor = request.headers.get('Cookie') === 'session=morgan' ? {id:'host:morgan',name:'Morgan'} : {id:'host:alex',name:'Alex'}; return new ReviewStore(backend,async () => ({actor,capabilities}));}});
+  const client = (session: string) => createHttpAdapter({fetch:async (url,init) => handler(new Request('http://host.test'+url,{...init,headers:{...Object.fromEntries(new Headers(init?.headers)),Cookie:'session='+session,Origin:'http://host.test','X-Fixture-CSRF':'fixture'}}))}), alex = client('alex'), morgan = client('morgan'), signal = new AbortController().signal;
+  const saved = await alex.create(scope,{...input(),body:'Needs **contrast**',format:'markdown-lite'} as Parameters<typeof alex.create>[1],signal), id = saved.comments.items[0].id;
+  expect((await alex.editComment!(scope,saved.thread.id,id,{idempotencyKey:'edit',body:'Edited contrast',format:'plain'},signal)).comments.items[0]).toMatchObject({body:'Edited contrast'});
+  await expect(morgan.editComment!(scope,saved.thread.id,id,{idempotencyKey:'peer',body:'No'},signal)).rejects.toMatchObject({code:'forbidden'});
+  expect((await morgan.react!(scope,saved.thread.id,id,{idempotencyKey:'react',emoji:'🎉',on:true},signal)).comments.items[0].reactions).toEqual([{emoji:'🎉',count:1,reacted:true}]);
+  const found = await alex.search!(scope,{text:'CONTRAST',limit:5},signal); expect(found.items.map(hit => hit.commentId)).toEqual([id]);
+  expect((await alex.deleteComment!(scope,saved.thread.id,id,{idempotencyKey:'delete'},signal)).comments.items[0].body).toBe('');
+  expect((await alex.search!(scope,{text:'contrast'},signal)).items).toHaveLength(0);
+  expect((await handler(request(`/threads/${saved.thread.id}/comments/${id}/delete`+query,'POST',{idempotencyKey:'csrf'},'alex',{'X-Fixture-CSRF':'wrong'}))).status).toBe(403);
+  expect((await handler(request(`/threads/${saved.thread.id}/comments/${id}/delete`+query,'PATCH',{idempotencyKey:'method'}))).status).toBe(404);
+  expect((await handler(request('/search'+query+'&text=a&limit=51'))).status).toBe(400);
+  expect((await handler(request('/search'+query+'&text=a&unknown=1'))).status).toBe(400);
+  const legacy = createHostHandler({...options,api(request) {const store = options.api(request,signal) as ReviewStore; return {session:store.session.bind(store),list:store.list.bind(store),detail:store.detail.bind(store),create:store.create.bind(store),reply:store.reply.bind(store),update:store.update.bind(store),changes:store.changes.bind(store)} satisfies HostApi;}});
+  expect((await legacy(request('/search'+query+'&text=a'))).status).toBe(404);
+});

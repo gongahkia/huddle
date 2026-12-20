@@ -27,6 +27,10 @@ Success responses are direct JSON DTOs, without a wrapping envelope, except expo
 | POST `/imports/previews` | `{uploadId,digest,mapping: ImportMapping}` | 200 ImportPreview |
 | POST `/imports/jobs` | `{previewId,digest,idempotencyKey}` | 202 ImportJob |
 | GET `/imports/jobs/{id}` | Scope | 200 ImportJob |
+| PATCH `/threads/{id}/comments/{commentId}` | EditComment JSON (`editing`) | 200 Detail |
+| POST `/threads/{id}/comments/{commentId}/delete` | `{idempotencyKey}` (`editing`) | 200 Detail with a tombstone |
+| POST `/threads/{id}/comments/{commentId}/reactions` | React JSON (`reactions`) | 200 Detail |
+| GET `/search` | Scope + `text` (1–500), optional `status`, `cursor`, `limit` 1–50 (default 20) (`search`) | 200 Page<SearchHit> |
 
 `session` capabilities are host features, not roles. Unsupported mentions/assignment values produce a validation error rather than being dropped. Directory is available only when declared. The host selects internal authenticated review or explicitly open review. An approved anonymous identity is a reviewer, not an authentication bypass. Within a permitted integration scope, reviewers have the same declared capabilities; Huddle adds no account roles. The host derives mutation author and timestamps; create/reply bodies cannot provide them.
 
@@ -78,3 +82,17 @@ Uninstall detaches browser imports and host routes while preserving data. Storag
 Hosts may opt in with the optional `session.capabilities.commentColors` flag. Create/reply then accept an optional `color` chosen from `green`, `blue`, `violet`, `amber`, `rose` or `slate`. The server validates this capability and palette; arbitrary CSS is rejected. A new thread retains its initial color for its pin, and each reply retains its own color. JSON/Markdown transfers preserve these fields. Existing records without a color use the theme default. The v2 DTO/schema additions are optional for new readers; old strict readers cannot read colored exports. Upgrade the host and browser together before enabling the flag; older hosts without it receive ordinary uncolored writes. Display names and stable reviewer IDs are issued by the host, including for anonymous public review. A generated or self-chosen display name grants no access.
 
 The explicit browser-local adapter implements the same discussion/transfer contract with IndexedDB, through the shared engine. It does not issue host credentials or grant team access. See [local/team modes](local-review.md); moving data to a host remains a deliberate validated import.
+
+## Comment editing, deletion, reactions, rich text and search (ADR 0003 part A)
+
+Each feature is off unless the host session declares its capability; without it the operation fails with `validation` and the widget hides the control. A HostApi without the method answers `not_found`. Mutations use the same scope/actor/operation-bound idempotency keys, atomic audit/change records and thread `version` increments as replies; each produces an `updated` change.
+
+- **Edit (`editing`)**: only the author, or an actor with `moderation`, may edit (`forbidden` otherwise). The body, `format` and mentions are replaced; `editedAt` is set; history records `comment.edited` with the previous body, format and mentions. Omitting `format` means plain.
+- **Delete (`editing`)**: same authorization. The comment becomes a tombstone (`deletedAt`, empty `body`, no mentions/attachments/format/reactions) and keeps its position, `commentCount` and `latestComment` slot. History records `comment.deleted` with the previous content, so deletion is auditable rather than erasure; anyone who can read the thread can read that history. Tombstones cannot be edited, deleted or reacted to again (`not_found`).
+- **Reactions (`reactions`)**: one record per actor, comment and emoji in the `reactions` collection, toggled with `on`. Reads aggregate them onto `Comment.reactions` as `{emoji,count,reacted}` for the requesting actor, in the fixed emoji order. Toggling to the current state changes nothing. Reactions are not exported and are dropped from imported comments, because they are per-actor signals whose identities a transfer cannot map.
+- **Rich text (`richText`)**: `format: 'markdown-lite'` is accepted on create, reply and edit; plain is stored implicitly. The widget parses source text to a fixed node tree (paragraphs, lists, code blocks, bold, italic, inline code, http/https/mailto links) and renders it with DOM APIs; HTML is never interpreted. Exports carry the source text and `format`.
+- **Search (`search`)**: case-insensitive substring match over non-deleted comment bodies and the thread anchor label, within the authorized scope, newest thread first, one hit per thread with a snippet of at most ~160 characters. Every store currently scans: each request examines at most 2,000 threads and resumes from a cursor bound to scope, text and status, so a page may hold fewer than `limit` hits while `nextCursor` is non-null. No database text index is used yet.
+
+### Activity notifications
+
+`new ReviewStore(backend, authorize, directory, {onActivity, onActivityError})` calls `onActivity(event)` after each mutation commits: `created`, `replied`, `mentioned` (new mentions on create/reply/edit), `assigned`, `status`, `edited` and `deleted`. Recipients are host identities derived from the thread creator, assignee, comment author or mentions, excluding the actor. Idempotent replays and rolled-back transactions emit nothing. The store awaits the hook before responding, so hosts should enqueue slow delivery. A throwing hook is passed to `onActivityError` (default `console.error`) and never rolls back feedback. Huddle sends nothing itself.

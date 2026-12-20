@@ -17,7 +17,7 @@ export function createLocalOptions(options:LocalReviewOptions):HuddleOptions&{ad
  const {localStorage,uploadBytes=4*1024*1024,workspace='personal',environment='local',...settings}=options;
  if(![workspace,environment].every(value=>typeof value==='string'&&value.trim()&&value.length<=512)||!Number.isSafeInteger(uploadBytes)||uploadBytes<1||uploadBytes>8*1024*1024)throw new Error('Provide valid local scopes and an upload limit of 1 byte–8 MiB.');
  const backend=new LocalBackend(options.namespace,localStorage),check=(scope:Scope,signal:AbortSignal)=>{signal.throwIfAborted();if(scope.workspace!==workspace)throw new CollaborationError('forbidden','This local adapter belongs to a different workspace.');};
- const store=new ReviewStore(backend,async(scope,signal)=>{check(scope,signal);return {actor:backend.actor,capabilities:{directory:false,mentions:false,assignment:false,commentColors:true}};},undefined,{limits:{maxBytes:uploadBytes,maxRecords:20000},batchSize:100},browserRuntime);
+ const store=new ReviewStore(backend,async(scope,signal)=>{check(scope,signal);return {actor:backend.actor,capabilities:{directory:false,mentions:false,assignment:false,commentColors:true,editing:true,reactions:true,richText:true,search:true}};},undefined,{limits:{maxBytes:uploadBytes,maxRecords:20000},batchSize:100},browserRuntime);
  const prepare=async(scope:Scope,signal:AbortSignal)=>{check(scope,signal);await backend.prepare(signal);};
  const adapter:LocalAdapter={
   async session(scope,signal){await prepare(scope,signal);return store.session(scope,signal);},
@@ -26,6 +26,10 @@ export function createLocalOptions(options:LocalReviewOptions):HuddleOptions&{ad
   async create(scope,input,signal){await prepare(scope,signal);return store.create(scope,input,signal);},
   async reply(scope,id,input,signal){await prepare(scope,signal);return store.reply(scope,id,input,signal);},
   async update(scope,id,input,signal){await prepare(scope,signal);return store.update(scope,id,input,signal);},
+  async editComment(scope,id,commentId,input,signal){await prepare(scope,signal);return store.editComment(scope,id,commentId,input,signal);},
+  async deleteComment(scope,id,commentId,input,signal){await prepare(scope,signal);return store.deleteComment(scope,id,commentId,input,signal);},
+  async react(scope,id,commentId,input,signal){await prepare(scope,signal);return store.react(scope,id,commentId,input,signal);},
+  async search(scope,query,signal){await prepare(scope,signal);return store.search(scope,query,signal);},
   async changes(scope,cursor,signal){await prepare(scope,signal);return store.changes(scope,cursor,signal);},
   async export(scope,format,signal){await prepare({workspace:scope.workspace,environment:scope.environments[0]||environment},signal);return store.export(scope,format,signal);},
   async stageImport(scope,chunks,signal){await prepare(scope,signal);return store.stageImport(scope,chunks,signal);},

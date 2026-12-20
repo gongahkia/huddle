@@ -51,3 +51,14 @@ HUDDLE_RESOURCE_SECONDS=600 pnpm exec playwright test tests/browser/resources.sp
 ```
 
 The override accepts 30–1,800 seconds in thirty-second increments. Default suite samples remain 120 seconds in Chromium and thirty seconds in Firefox/WebKit. Raw reports under ignored `output/browser/resources` identify actual source/versions, request counts, storage and teardown deltas. This is a disposable loopback host with no inference or production database access.
+
+## Editing, reactions, rich text and search
+
+These controls appear only when the host session declares the capability (local review enables all four; see [collaboration-contract.md](collaboration-contract.md)).
+
+- **Edit/delete (`editing`)**: your own comments (or any, with `moderation`) show Edit and Delete icon buttons. Edit opens an inline textarea (Escape or Cancel edit restores focus to Edit). Delete asks for inline confirmation; Escape or Keep comment cancels. A deleted comment stays as "Comment deleted" and its prior text remains in thread history. Edited comments show an "edited" marker with the edit time in its title.
+- **Reactions (`reactions`)**: existing reactions are toggle buttons (`aria-pressed`, labelled with the emoji name and count). Add reaction opens a picker of eight emoji, focused on the first; Escape closes it.
+- **Rich text (`richText`)**: the composer accepts markdown-lite (`**bold**`, `*italic*`, `` `code` ``, fenced code, `- lists`, `[links](https://…)`), with a hint and a live "Preview formatting" toggle; the inline edit form has the same hint and its own "Preview edit" toggle. Rendering never interprets HTML and links only http, https and mailto. Stored rich text renders safely even where the capability is later off.
+- **Search (`search`)**: a search box above the list finds case-insensitive text in comment bodies and target labels across all pages and statuses, with More/Previous results and Clear search.
+
+No new animation is added, so reduced-motion preferences are unaffected. The theme tokens above style every new control.

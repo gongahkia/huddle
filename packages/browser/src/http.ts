@@ -75,5 +75,9 @@ export function createHttpAdapter(options: HttpOptions = {}): CollaborationAdapt
     previewImport: (scope,input,signal) => request(url('/imports/previews',scope),'POST',signal,input),
     executeImport: (scope,input,signal) => request(url('/imports/jobs',scope),'POST',signal,input),
     importProgress: (scope,id,signal) => request(url(`/imports/jobs/${encode(id)}`,scope),'GET',signal),
+    editComment: (scope,id,commentId,input,signal) => request(url(`/threads/${encode(id)}/comments/${encode(commentId)}`,scope),'PATCH',signal,input),
+    deleteComment: (scope,id,commentId,input,signal) => request(url(`/threads/${encode(id)}/comments/${encode(commentId)}/delete`,scope),'POST',signal,input),
+    react: (scope,id,commentId,input,signal) => request(url(`/threads/${encode(id)}/comments/${encode(commentId)}/reactions`,scope),'POST',signal,input),
+    search: (scope,query,signal) => request(url('/search',scope,query),'GET',signal),
   };
 }
