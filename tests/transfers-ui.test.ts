@@ -5,6 +5,7 @@ import {mount,type Huddle} from '../packages/browser/src/index';
 import {CollaborationError,type ImportJob,type ImportPreview} from '../packages/shared/src/collaboration';
 import {TestAdapter} from './fixtures/adapter';
 import {portableFixture} from './fixtures/portable';
+await import('../packages/browser/src/transfers'); // the widget loads the transfer panel on demand: warm the module cache so fake-timer settling covers it
 const scope = {workspace:'destination',environment:'preview'}, data = portableFixture(2,3), digest = 'a'.repeat(64);
 let widget:Huddle | undefined;
 const root = () => document.querySelector('[data-huddle-root]')!.shadowRoot!;
