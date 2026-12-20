@@ -81,3 +81,16 @@ test('local review stores screenshots in IndexedDB and shows them after reload',
   await page.reload(); await page.getByRole('button',{name: 'Expand feedback',exact: true}).click(); await page.getByRole('button',{name: new RegExp(`Local screenshot ${browserName}`)}).first().click();
   const thumb = page.getByRole('button',{name: /^View Screenshot 1 from /}); await expect(thumb.locator('img')).toHaveJSProperty('complete',true); expect(await thumb.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(400);
 });
+test('the packed local installer loads capture from huddle-capture.js under a strict host CSP',async ({page,browserName}) => {
+  const fixture = JSON.parse(await readFile('output/browser-host/active.json','utf8')); if (fixture.schema !== 'huddle.browser.fixture.v2' || fixture.origin !== origin) throw new Error('Unverified disposable host.');
+  const scripts: string[] = []; page.on('request',request => {if (request.resourceType() === 'script') scripts.push(new URL(request.url()).pathname);});
+  await page.addInitScript(() => {const violations: string[] = []; Reflect.set(window,'cspViolations',violations); document.addEventListener('securitypolicyviolation',event => violations.push(event.violatedDirective));});
+  await page.goto(origin); await page.evaluate(() => Reflect.get(window,'fixtureDestroy')()); const nonce = await page.locator('meta[name="fixture-nonce"]').getAttribute('content');
+  await page.evaluate(async nonce => {const script = document.createElement('script'); script.src = '/sdk/local-embed.js'; script.nonce = nonce!; script.dataset.local = ''; script.dataset.namespace = 'disposable-capture-' + crypto.randomUUID(); await new Promise<void>((done,fail) => {script.onload = () => done(); script.onerror = () => fail(new Error('Installer failed.')); document.head.append(script);});},nonce);
+  await page.getByRole('button',{name: 'Expand feedback',exact: true}).click(); await page.getByRole('button',{name: 'Continue',exact: true}).click();
+  await page.getByRole('button',{name: 'Add page-wide comment',exact: true}).click(); expect(scripts).not.toContain('/sdk/huddle-capture.js'); // loaded only when used
+  await page.getByRole('button',{name: 'Screenshot',exact: true}).click(); await page.getByRole('button',{name: 'Capture visible page',exact: true}).click();
+  await expect(page.getByRole('button',{name: /^View Screenshot 1 \(\d+ × \d+ · page render\)$/})).toBeVisible({timeout: 15000}); expect(scripts.filter(path => path === '/sdk/huddle-capture.js')).toHaveLength(1);
+  await page.getByLabel('Your comment',{exact: true}).fill(`Installer screenshot ${browserName}`); await page.getByRole('button',{name: 'Post comment',exact: true}).click(); await expect(page.getByText('Comment saved.',{exact: true})).toBeVisible();
+  expect(await page.evaluate(() => Reflect.get(window,'cspViolations'))).toEqual([]);
+});

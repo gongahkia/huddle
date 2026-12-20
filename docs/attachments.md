@@ -36,7 +36,7 @@ ADR 0003 part B. All of it is optional: a host enables it by returning `attachme
 
 The composer shows **Screenshot** and, where the browser supports it, **Exact capture**. Both open an area picker: drag to select, or use **Capture visible page** (keyboard default); Escape cancels. Up to six screenshots per comment are previewed with **Remove** buttons before posting. Nothing is uploaded until **Post**; the upload is reused if posting is retried. Threads show thumbnails; each opens a full-size viewer dialog (Escape or Close returns focus to the thumbnail).
 
-The capture code is a separate lazily loaded chunk (≈3.5 KB gzip), outside the 76,800-byte core budget. The IIFE `embed.js`/`local-embed.js` builds cannot split, so they include it and are measured with it.
+The capture code loads only when a screenshot is taken, outside the 76,800-byte core budget. ESM builds load it as a code-split chunk (≈3.5 KB gzip). The single-file `local-embed.js` loads `huddle-capture.js` (≈3.3 KB gzip, an ES module) from the same directory as itself, so deploy both files together; under a host CSP the script's origin must be allowed by `script-src` (as `'self'` for a same-origin install). If the file is missing, **Screenshot** reports that the screenshot could not be captured and posting without it still works. The team `embed.js` has headroom and still includes capture inline.
 
 ### Screenshot (DOM render, default)
 
@@ -69,4 +69,4 @@ Uses `getDisplayMedia`; the browser asks for permission **every time** and the s
 - Draft screenshots live in memory only: a reload discards them even though the text draft is restored.
 - Exact capture was verified only with a fixture `getDisplayMedia` stream in Chromium and Firefox; real browser pickers, `preferCurrentTab` (Chromium-only) and `displaySurface` reporting in Firefox/Safari were not exercised. WebKit could not be launched in this environment.
 - Attachment conformance passes on SQLite, the S3/GitHub simulations, a real local git remote and IndexedDB (browser tests). PostgreSQL, MySQL and MongoDB specs exist but were not run locally (no database fixtures).
-- Bundle sizes after this change (gzip): `huddle.js` 35,845; `local-embed.js` 70,979; local ESM graph 68,500; lazy capture chunk 3,488 (budget 76,800).
+- Bundle sizes (gzip): `huddle.js` 35,845; `embed.js` 40,179; `local-embed.js` 68,181 (70,979 before capture moved to `huddle-capture.js`, 3,344); local ESM graph 68,500; lazy ESM capture chunk 3,488 (budget 76,800).

@@ -8,8 +8,10 @@ import {svelte} from '@sveltejs/vite-plugin-svelte';
 import solid from 'vite-plugin-solid';
 await rm('dist',{recursive:true,force:true}); await mkdir('dist/public',{recursive: true}); await rm('packages/browser/dist',{recursive: true,force: true}); await mkdir('packages/browser/dist',{recursive: true});
 await build({entryPoints: ['packages/browser/src/embed.ts'],bundle: true,format: 'iife',globalName: 'Huddle',minify: true,target: 'es2022',outfile: 'dist/public/embed.js'});
-await build({entryPoints:['packages/browser/src/local-embed.ts'],bundle:true,format:'iife',globalName:'HuddleLocal',minify:true,target:'es2022',outfile:'dist/public/local-embed.js'});
-await cp('dist/public/embed.js','packages/browser/dist/embed.js');await cp('dist/public/local-embed.js','packages/browser/dist/local-embed.js');
+const separateCapture = {name:'separate-capture',setup(build: import('esbuild').PluginBuild) {build.onResolve({filter:/^\.\/capture$/},() => ({path:resolve('packages/browser/src/capture-script.ts')}));}}; // local-embed.js loads capture from huddle-capture.js on demand
+await build({entryPoints:['packages/browser/src/local-embed.ts'],bundle:true,format:'iife',globalName:'HuddleLocal',minify:true,target:'es2022',outfile:'dist/public/local-embed.js',plugins:[separateCapture]});
+await build({entryPoints:['packages/browser/src/capture.ts'],bundle:true,format:'esm',minify:true,target:'es2022',outfile:'dist/public/huddle-capture.js'});
+await cp('dist/public/embed.js','packages/browser/dist/embed.js');await cp('dist/public/local-embed.js','packages/browser/dist/local-embed.js');await cp('dist/public/huddle-capture.js','packages/browser/dist/huddle-capture.js');
 const helpers = ['react','preact','vue','svelte','solid','angular','astro'];
 const entries = {huddle: 'packages/browser/src/index.ts',http: 'packages/browser/src/http.ts',local:'packages/browser/src/local.ts',...Object.fromEntries(helpers.map(name => [name,`packages/browser/src/adapters/${name}.ts`]))};
 const frameworkPeers = Object.keys(JSON.parse(await readFile('packages/browser/package.json','utf8')).peerDependencies);
