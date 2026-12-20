@@ -5,7 +5,7 @@ const capabilities = z.strictObject({ mentions: z.boolean(), assignment: z.boole
 const identity = z.strictObject({ id: s.id, name: z.string().check(z.minLength(1)).check(z.maxLength(1000)) });
 const scope = z.strictObject({ workspace: s.id, environment: s.id });
 const page = <T extends z.ZodMiniType>(item: T) => z.strictObject({ items: z.array(item), nextCursor: z.nullable(z.string().check(z.minLength(1)).check(z.maxLength(2048))) });
-const counts = z.strictObject({ threads: s.count, comments: s.count, history: s.count });
+const counts = z.strictObject({ threads: s.count, comments: s.count, history: s.count, flows: z.optional(s.count) });
 const mapping = z.strictObject({ environmentMap: z.record(z.string(), s.id), originMap: z.record(z.string(), z.url()), identityMap: z.record(z.string(), s.id) });
 const rejected = z.array(z.strictObject({ recordId: s.id, reason: z.string() }));
 const mutation = { idempotencyKey: s.id };
@@ -35,7 +35,7 @@ export const httpSchemas = {
     FlowDetail: flowDetail,
     CreateFlow: z.strictObject({ ...mutation, name: z.string().check(z.minLength(1)).check(z.maxLength(1000)), description: z.optional(z.string().check(z.maxLength(100000))), steps: z.array(z.strictObject(stepInput)).check(z.maxLength(200)) }),
     UpdateFlow: z.strictObject({ ...mutation, expectedVersion: z.int().check(z.gt(0)), name: z.optional(z.string().check(z.minLength(1)).check(z.maxLength(1000))), description: z.optional(z.string().check(z.maxLength(100000))), status: z.optional(s.status), steps: z.optional(z.array(z.strictObject({ ...stepInput, id: z.optional(s.id) })).check(z.maxLength(200))) }),
-    ChangePage: z.strictObject({ items: z.array(z.strictObject({ threadId: s.id, kind: z.enum(['created', 'updated', 'imported']) })).check(z.maxLength(100)), cursor: s.id, hasMore: z.boolean(), reset: z.boolean() }),
+    ChangePage: z.strictObject({ items: z.array(z.strictObject({ threadId: s.id, kind: z.enum(['created', 'updated', 'imported']), flowId: z.optional(s.id) })).check(z.maxLength(100)), cursor: s.id, hasMore: z.boolean(), reset: z.boolean() }),
     Directory: page(identity),
     Export: z.strictObject({ scope: s.scope, format: z.enum(['json', 'markdown']) }),
     Upload: z.strictObject({ uploadId: s.id, digest: z.string().check(z.regex(/^[a-f0-9]{64}$/)) }),

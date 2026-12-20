@@ -1,7 +1,8 @@
 import type {Huddle} from '@huddle/browser';
-const params = new URLSearchParams(location.search), generation=params.get('generation');
+let remembered='';try{if(location.search)sessionStorage.setItem('huddle-playground-params',location.search);else remembered=sessionStorage.getItem('huddle-playground-params')||'';}catch{/* storage may be unavailable */}
+const params = new URLSearchParams(location.search||remembered), generation=params.get('generation'); // flow steps open sanitized URLs without the workbench query
 const selected = (name:string,allowed:string[],fallback:string) => allowed.includes(params.get(name)||'')?params.get(name)!:fallback;
-const reviewer=selected('reviewer',['anonymous','alex','morgan','guest'],'anonymous'),scenario=selected('scenario',['populated','empty','busy'],'populated'),capabilities=selected('capabilities',['full','basic'],'full');
+const reviewer=selected('reviewer',['anonymous','alex','morgan','guest'],'anonymous'),scenario=selected('scenario',['populated','empty','busy','isolated'],'populated'),capabilities=selected('capabilities',['full','basic'],'full');
 let review:Huddle|undefined, token='',csrf='';
 function report(type:string,extra:Record<string,unknown>={}) {if(parent!==window)parent.postMessage({type,generation,...extra},location.origin);}
 function theme(value:string) {document.documentElement.classList.toggle('dark',value==='dark');}
@@ -9,9 +10,11 @@ theme(params.get('theme')||'light');
 async function json(path:string,body?:object,signal?:AbortSignal) {const response=await fetch(path,{signal,method:body?'POST':'GET',headers:body?{'Content-Type':'application/json','X-Playground-CSRF':csrf,'X-Playground-Session':token}:{},body:body?JSON.stringify(body):undefined});if(!response.ok)throw new Error('The local playground could not complete this action.');return response.json();}
 async function fault(value:string) {try{await json('/playground/control',{fault:value});report('playground:fault-applied',{value});}catch(value){report('playground:error',{message:value instanceof Error?value.message:'The control failed.'});}}
 window.addEventListener('message',event=>{if(event.origin!==location.origin||event.source!==parent||event.data?.generation!==generation)return;if(event.data.type==='playground:theme')theme(event.data.value);if(event.data.type==='playground:fault')void fault(event.data.value);});
-function route() {const page=location.pathname.endsWith('/settings')?'settings':location.pathname.endsWith('/embeds')?'embeds':'overview';for(const section of document.querySelectorAll<HTMLElement>('[data-page]'))section.hidden=section.dataset.page!==page;}
+function route() {const page=location.pathname.split('/').pop();for(const section of document.querySelectorAll<HTMLElement>('[data-page]'))section.hidden=section.dataset.page!==(page==='settings'||page==='billing'||page==='embeds'?page:'overview');}
+for(const link of document.querySelectorAll<HTMLAnchorElement>('a[data-full-nav]')){const url=new URL(link.href);url.search=location.search;link.href=url.href;}
 for(const link of document.querySelectorAll<HTMLAnchorElement>('a[data-nav]')) {const url=new URL(link.href);url.search=location.search;link.href=url.href;link.addEventListener('click',event=>{if(event.button||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;event.preventDefault();history.pushState(null,'',link.href);route();window.scrollTo(0,0);});}
 window.addEventListener('popstate',route);route();
+document.getElementById('upgrade-plan')!.addEventListener('click',()=>{document.getElementById('billing-status')!.textContent='Upgrade preview only — nothing is charged in this example.';});
 let tasks=18;document.getElementById('complete-task')!.addEventListener('click',()=>{document.getElementById('task-status')!.textContent=`${++tasks} tasks complete`;});
 document.getElementById('settings-form')!.addEventListener('submit',event=>{event.preventDefault();document.getElementById('settings-status')!.textContent='Settings saved in this example.';});
 const dialog=document.getElementById('preferences') as HTMLDialogElement;document.getElementById('preferences-open')!.addEventListener('click',()=>dialog.showModal());document.getElementById('preferences-close')!.addEventListener('click',()=>dialog.close());

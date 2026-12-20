@@ -50,7 +50,7 @@ for (const [name,entry] of Object.entries(hostEntries)) {
 }
 await mkdir('packages/host/dist/docs/schema',{recursive:true});
 await mkdir('packages/host/dist/docs/decisions',{recursive:true});
-for (const document of ['host-http.md','storage-options.md','host-transfers.md','server-matrix.md','collaboration-contract.md','frontend-progress.md','acceptance-current.md','migration-v0.2.md','browser-workflows.md','local-review.md','attachments.md','modes-release.md','ui-playground.md','decisions/0001-huddle-ui-dogfooding.md','decisions/0002-local-and-team-modes.md','decisions/0003-review-contract-v3.md','implementation-plan.adoc']) await cp('docs/'+document,'packages/host/dist/docs/'+document);
+for (const document of ['host-http.md','storage-options.md','host-transfers.md','server-matrix.md','collaboration-contract.md','frontend-progress.md','acceptance-current.md','migration-v0.2.md','browser-workflows.md','local-review.md','attachments.md','flows-triage-journey.md','modes-release.md','ui-playground.md','decisions/0001-huddle-ui-dogfooding.md','decisions/0002-local-and-team-modes.md','decisions/0003-review-contract-v3.md','implementation-plan.adoc']) await cp('docs/'+document,'packages/host/dist/docs/'+document);
 await writeFile('packages/host/dist/docs/host-http.md',(await readFile('docs/host-http.md','utf8')).replace('../packages/host/README.md','../../README.md'));
 for (const schema of ['huddle.feedback.v3.schema.json','huddle.feedback.v2.schema.json','huddle.http.v2.openapi.json']) await cp('docs/schema/'+schema,'packages/host/dist/docs/schema/'+schema);
 await cp('packages/host/dist/docs','packages/browser/dist/docs',{recursive:true});

@@ -18,7 +18,7 @@ export function createLocalOptions(options:LocalReviewOptions):HuddleOptions&{ad
  const {localStorage,uploadBytes=4*1024*1024,attachmentBytes=2*1024*1024,workspace='personal',environment='local',...settings}=options;
  if(![workspace,environment].every(value=>typeof value==='string'&&value.trim()&&value.length<=512)||!Number.isSafeInteger(uploadBytes)||uploadBytes<1||uploadBytes>8*1024*1024)throw new Error('Provide valid local scopes and an upload limit of 1 byte–8 MiB.');
  const backend=new LocalBackend(options.namespace,localStorage),check=(scope:Scope,signal:AbortSignal)=>{signal.throwIfAborted();if(scope.workspace!==workspace)throw new CollaborationError('forbidden','This local adapter belongs to a different workspace.');};
- const store=new ReviewStore(backend,async(scope,signal)=>{check(scope,signal);return {actor:backend.actor,capabilities:{directory:false,mentions:false,assignment:false,commentColors:true,editing:true,reactions:true,richText:true,search:true,attachments:true}};},undefined,{limits:{maxBytes:uploadBytes,maxRecords:20000},batchSize:100,attachments:{maxBytes:attachmentBytes}},browserRuntime); // attachment chunks count toward the IndexedDB byte bound
+ const store=new ReviewStore(backend,async(scope,signal)=>{check(scope,signal);return {actor:backend.actor,capabilities:{directory:false,mentions:false,assignment:false,commentColors:true,editing:true,reactions:true,richText:true,search:true,attachments:true,flows:true,triage:true,journey:settings.capabilities?.journey===true}};},undefined,{limits:{maxBytes:uploadBytes,maxRecords:20000},batchSize:100,attachments:{maxBytes:attachmentBytes}},browserRuntime); // attachment chunks count toward the IndexedDB byte bound
  const prepare=async(scope:Scope,signal:AbortSignal)=>{check(scope,signal);await backend.prepare(signal);};
  const adapter:LocalAdapter={
   async session(scope,signal){await prepare(scope,signal);return store.session(scope,signal);},
@@ -37,6 +37,10 @@ export function createLocalOptions(options:LocalReviewOptions):HuddleOptions&{ad
   async previewImport(scope,input,signal){await prepare(scope,signal);return store.previewImport(scope,input,signal);},
   async executeImport(scope,input,signal){await prepare(scope,signal);return store.executeImport(scope,input,signal);},
   async importProgress(scope,id,signal){await prepare(scope,signal);return store.importProgress(scope,id,signal);},
+  async listFlows(scope,query,signal){await prepare(scope,signal);return store.listFlows(scope,query,signal);},
+  async flow(scope,id,signal){await prepare(scope,signal);return store.flow(scope,id,signal);},
+  async createFlow(scope,input,signal){await prepare(scope,signal);return store.createFlow(scope,input,signal);},
+  async updateFlow(scope,id,input,signal){await prepare(scope,signal);return store.updateFlow(scope,id,input,signal);},
   async setDisplayName(name,signal){if(typeof name!=='string'||name.length>80)throw new CollaborationError('validation','Choose a name of at most 80 characters.');await backend.rename(name,signal);},
   async storageInfo(signal){await backend.prepare(signal);return backend.info();},
   async cleanupImports(scope,signal,limit){await prepare(scope,signal);return store.cleanupImports(scope,signal,limit);},

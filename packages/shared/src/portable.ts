@@ -54,6 +54,7 @@ export type ImportLimits = {
     maxDepth: number;
 };
 export const defaultImportLimits: ImportLimits = { maxBytes: 32 * 1024 * 1024, maxRecords: 100000, maxDepth: 32 };
+const exportScopeOf = (data: FeedbackSnapshot) => data.snapshot.scope;
 export function parseFeedbackSnapshot(json: string, limits: Partial<ImportLimits> = {}): FeedbackSnapshot {
     const bounds = { ...defaultImportLimits, ...limits };
     for (const value of Object.values(bounds))
@@ -72,10 +73,10 @@ export function parseFeedbackSnapshot(json: string, limits: Partial<ImportLimits
                 pending.push({ value: child, depth: depth + 1 });
     }
     const data = feedbackSnapshotSchema.parse(input);
-    const total = data.threads.length + data.comments.length + data.history.length;
+    const total = data.threads.length + data.comments.length + data.history.length + (data.flows?.length ?? 0);
     if (total > bounds.maxRecords)
         throw new Error('Import exceeds record limit.');
-    for (const record of [...data.threads, ...data.comments, ...data.history]) {
+    for (const record of [...data.threads, ...data.comments, ...data.history, ...(data.flows ?? [])]) {
         const pending: unknown[] = [record];
         let nodes = 0;
         while (pending.length) {
@@ -112,7 +113,8 @@ export function parseFeedbackSnapshot(json: string, limits: Partial<ImportLimits
         if (new Set(item.steps.map(step => step.id)).size !== item.steps.length) throw new Error('Duplicate flow step ID.');
         for (const step of item.steps) { const url = new URL(step.pageUrl); if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Unsafe flow step URL.'); }
     }
-    for (const record of data.threads) if (record.flowId !== undefined && !flows.get(record.flowId)) throw new Error('Dangling flow reference.');
+    for (const record of data.threads) if ((record.flowId !== undefined && (!flows.get(record.flowId) || flows.get(record.flowId)!.workspace !== record.workspace || flows.get(record.flowId)!.environment !== record.environment)) || (record.flowStepId !== undefined && !flows.get(record.flowId ?? '')?.steps.some(step => step.id === record.flowStepId))) throw new Error('Dangling flow reference.');
+    for (const item of data.flows ?? []) if (item.workspace !== exportScopeOf(data).workspace || !exportScopeOf(data).environments.includes(item.environment) || [item.threadId, ...item.steps.flatMap(step => step.threadId ? [step.threadId] : [])].some(id => threads.get(id)!.environment !== item.environment)) throw new Error('Flow outside export scope.');
     if (data.attachments) for (const ref of [...data.comments.flatMap(item => item.attachments ?? []), ...(data.flows ?? []).flatMap(item => item.steps.flatMap(step => step.attachment ? [step.attachment] : []))]) if (!attachments.has(ref.id)) throw new Error('Dangling attachment reference.');
     const counts = new Map<string, number>(), latest = new Map<string, (typeof data.comments)[number]>();
     for (const record of data.comments) {

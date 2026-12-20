@@ -26,6 +26,8 @@ Native IndexedDB commits update records, history, change events and idempotency 
 
 For explicit cleanup, first export and verify complete JSON, then remove only `huddle-local:<namespace>` in the browser's IndexedDB inspector. Removing Huddle from the application never deletes feedback or other host storage. `options.adapter.storageInfo(signal)` reports the owned database name/dataset/size/limits; `cleanupImports(scope,signal,limit)` removes bounded expired staging through the same validated cleanup rules used by team storage. It does not delete published discussions.
 
+Local review enables flows and the triage board. The journey trail is off unless you pass `capabilities: {journey: true}` to `createLocalOptions`. See [flows, triage and journey](flows-triage-journey.md).
+
 ## Copy and transfer
 
 The shared Transfer feedback → Export tab offers complete JSON/Markdown downloads and **Copy Markdown** for pasting into an agent or notes. It exports the selected environments and page/status filters, including replies/history/context. Clipboard permission or API failures expose complete selectable text; authorization failure supplies no clipboard bytes. Exported content is untrusted user input. JSON is the lossless format for importing into another local or team installation.

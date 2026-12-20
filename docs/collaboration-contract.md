@@ -17,12 +17,16 @@ Success responses are direct JSON DTOs, without a wrapping envelope, except expo
 | Method and relative path | Request | Success |
 | --- | --- | --- |
 | GET `/session` | Scope query | 200 Session with a host-approved reviewer; denied access is an error |
-| GET `/threads` | Scope + ListQuery | 200 Page<Thread> |
+| GET `/threads` | Scope + ListQuery (optional `flowId` with `flows`) | 200 Page<Thread> |
 | GET `/threads/{id}` | Scope + DetailQuery | 200 Detail |
 | POST `/threads` | Create JSON | 201 Detail |
 | POST `/threads/{id}/replies` | Reply JSON | 200 Detail |
 | PATCH `/threads/{id}` | Update JSON | 200 Detail |
 | GET `/changes` | Scope + optional cursor | 200 ChangePage |
+| GET `/flows` | Scope + optional status/cursor/limit | 200 Page<Flow>; `not_found` without `flows` |
+| POST `/flows` | CreateFlow JSON | 201 FlowDetail |
+| GET `/flows/{id}` | Scope | 200 FlowDetail |
+| PATCH `/flows/{id}` | UpdateFlow JSON | 200 FlowDetail |
 | GET `/directory` | Scope + optional search/cursor | 200 Page<Identity>; absent when unsupported |
 | POST `/exports` | `{scope: ExportScope, format: 'json'|'markdown'}` | 200 streamed download |
 | POST `/imports/uploads` | Scope; application/json byte stream | 201 `{uploadId,digest}` after bounded staging |
@@ -98,3 +102,7 @@ Each feature is off unless the host session declares its capability; without it 
 ### Activity notifications
 
 `new ReviewStore(backend, authorize, directory, {onActivity, onActivityError})` calls `onActivity(event)` after each mutation commits: `created`, `replied`, `mentioned` (new mentions on create/reply/edit), `assigned`, `status`, `edited` and `deleted`. Recipients are host identities derived from the thread creator, assignee, comment author or mentions, excluding the actor. Idempotent replays and rolled-back transactions emit nothing. The store awaits the hook before responding, so hosts should enqueue slow delivery. A throwing hook is passed to `onActivityError` (default `console.error`) and never rolls back feedback. Huddle sends nothing itself.
+
+## Flows, triage and journeys
+
+The `flows`, `triage` and `journey` capabilities (ADR 0003 part C) add flow records and routes, the `in_progress` status, and bounded journey trails on new threads. Readers without `triage` see `in_progress` as `open`. Change items for flows carry an optional `flowId`. See [flows, triage and journey](flows-triage-journey.md) for the rules and the journey privacy guarantees.

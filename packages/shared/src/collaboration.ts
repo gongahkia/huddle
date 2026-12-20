@@ -50,7 +50,7 @@ export type ListQuery = {page?: string; status?: ThreadStatus; flowId?: string; 
 export type SearchQuery = {text: string; status?: ThreadStatus; cursor?: string; limit?: number};
 export type SearchHit = {thread: Thread; commentId?: string; snippet: string};
 export type DetailQuery = {commentsCursor?: string; historyCursor?: string; limit?: number};
-export type ChangePage = {items: {threadId: string; kind: 'created' | 'updated' | 'imported'}[]; cursor: string; hasMore: boolean; reset: boolean};
+export type ChangePage = {items: {threadId: string; kind: 'created' | 'updated' | 'imported'; flowId?: string}[]; cursor: string; hasMore: boolean; reset: boolean};
 export type ErrorCode = 'unauthenticated' | 'forbidden' | 'validation' | 'not_found' | 'conflict' | 'rate_limited' | 'timeout' | 'network' | 'unavailable';
 export class CollaborationError extends Error {
   constructor(readonly code: ErrorCode, message: string, readonly retryAfterMs?: number) {super(message); this.name = 'CollaborationError';}
@@ -68,7 +68,7 @@ export type Update = Mutation & {expectedVersion: number; status?: ThreadStatus;
 export type EditComment = Mutation & {body: string; format?: CommentFormat; mentions?: string[]};
 export type React = Mutation & {emoji: ReactionEmoji; on: boolean};
 export type CreateFlow = Mutation & {name: string; description?: string; steps: (Omit<FlowStep,'id' | 'attachment'> & {attachmentId?: string})[]};
-export type UpdateFlow = Mutation & {expectedVersion: number; name?: string; description?: string; status?: ThreadStatus; steps?: (Omit<FlowStep,'attachment'> & {id?: string; attachmentId?: string})[]};
+export type UpdateFlow = Mutation & {expectedVersion: number; name?: string; description?: string; status?: ThreadStatus; steps?: (Omit<FlowStep,'id' | 'attachment'> & {id?: string; attachmentId?: string})[]};
 export type FlowDetail = {flow: Flow; threads: Thread[]};
 export type ActivityEvent = {kind: 'created' | 'replied' | 'mentioned' | 'assigned' | 'status' | 'edited' | 'deleted' | 'flow'; scope: Scope; threadId?: string; flowId?: string; actor: Identity; recipients: Identity[]};
 export type ExportScope = {workspace: string; environments: string[]; page?: string; status?: ThreadStatus; includeAttachments?: boolean};

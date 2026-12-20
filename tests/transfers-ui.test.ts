@@ -81,3 +81,11 @@ it('offers complete selectable Markdown when clipboard access is unavailable and
 it('never supplies clipboard bytes when authorization fails before an export',async()=>{
  let supplied=0;class PendingClipboardItem{constructor(readonly data:Record<string,Promise<Blob>>) {}}vi.stubGlobal('ClipboardItem',PendingClipboardItem);vi.stubGlobal('navigator',{clipboard:{write:(items:PendingClipboardItem[])=>items[0].data['text/plain'].then(()=>{supplied++;})}});const adapter=new TestAdapter(),exported=vi.spyOn(adapter,'export');await open(adapter);adapter.allowed=false;click('Copy Markdown');await settle();expect(exported).not.toHaveBeenCalled();expect(supplied).toBe(0);expect(root().querySelector('#huddle-copy-markdown')).toBeNull();
 });
+it('accepts huddle.feedback.v3 exports that carry flows and rejects flows mislabeled as v2 (ADR 0003 C)',async () => {
+  const f = adapterFixture(), originalURL = URL, create = vi.fn(() => 'blob:disposable'); vi.stubGlobal('URL',Object.assign(class extends originalURL {},{createObjectURL:create,revokeObjectURL:vi.fn()})); vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(() => {});
+  const send = (value:unknown) => async () => ({filename:'feedback.json',contentType:'application/json',chunks:(async function*() {yield new TextEncoder().encode(JSON.stringify(value));})()});
+  const exported = vi.spyOn(f.adapter,'export').mockImplementation(send({...data,schema:'huddle.feedback.v3',counts:{...data.counts,flows:1},flows:[{id:'flow'}]}));
+  await open(f.adapter); click('Download JSON'); await settle(); expect(create).toHaveBeenCalledOnce();
+  exported.mockImplementation(send({...data,counts:{...data.counts,flows:1},flows:[{id:'flow'}]})); click('Download JSON'); await settle(); expect(create).toHaveBeenCalledOnce();
+  exported.mockImplementation(send({...data,schema:'huddle.feedback.v3',counts:{...data.counts,flows:2},flows:[{id:'flow'}]})); click('Download JSON'); await settle(); expect(create).toHaveBeenCalledOnce(); widget!.destroy();
+});

@@ -8,7 +8,7 @@ import {createExpressMiddleware} from '../../../packages/host/src/express';
 
 // this fictional host shares only the browser fixture's explicitly disposable backend.
 export async function addPlayground(app:Express,backend:Backend,origin:string) {
-  const csrf = randomUUID(), full = {directory:true,mentions:true,assignment:true,commentColors:true,editing:true,reactions:true,richText:true,search:true,attachments:true} as Capabilities, basic: Capabilities = {directory:false,mentions:false,assignment:false,commentColors:true,attachments:false};
+  const csrf = randomUUID(), full = {directory:true,mentions:true,assignment:true,commentColors:true,editing:true,reactions:true,richText:true,search:true,attachments:true,flows:true,triage:true,journey:true} as Capabilities, basic: Capabilities = {directory:false,mentions:false,assignment:false,commentColors:true,attachments:false,flows:false,triage:false,journey:false};
   const activity: (ActivityEvent & {at:string})[] = [], onActivity = (event:ActivityEvent) => {activity.unshift({...event,at:new Date().toISOString()}); activity.length = Math.min(activity.length,30);}; // fictional notification sink for the onActivity hook
   const actors = {alex:{id:'playground:alex',name:'Alex Rivera'},morgan:{id:'playground:morgan',name:'Morgan Chen'},guest:{id:'playground:guest',name:'Guest'}};
   const members:Identity[] = [actors.alex,actors.morgan,...Array.from({length:62},(_,n) => ({id:`playground:member:${n}`,name:`Sample teammate ${n+1}`}))];
@@ -41,6 +41,12 @@ export async function addPlayground(app:Express,backend:Backend,origin:string) {
     await add('frame-cta','Read the notes','A pin inside a same-origin frame. Scroll the frame and the page.',{...embeds,idempotencyKey:`${workspace}:frame`,anchor:{kind:'element',selector:'[data-huddle-id="frame-cta"]',stableKey:'[data-huddle-id="frame-cta"]',tag:'button',label:'Read the notes',quote:'',x:.5,y:.5,frames:['[id="release-frame"]']}});
     await add('badge-status','On track','A pin inside an open shadow root.',{...embeds,idempotencyKey:`${workspace}:shadow`,anchor:{kind:'element',selector:'[data-huddle-id="badge-status"]',stableKey:'[data-huddle-id="badge-status"]',tag:'strong',label:'On track',quote:'',x:.5,y:.5,shadowHosts:['[id="team-badge"]']}});
     await add('trend-chart','Weekly progress chart','A region pin on the canvas: the last two weeks look flat.',{...embeds,idempotencyKey:`${workspace}:canvas`,anchor:{kind:'region',selector:'[id="trend-chart"]',tag:'canvas',label:'Weekly progress chart',quote:'',x:.7,y:.15,region:{width:.25,height:.4}}});
+    // ADR 0003 part C: a three-page flow, a step thread with a journey trail and an in-progress thread for the board
+    const at = new Date().toISOString(), url = (name:string) => ({page:`/playground/app/${name}`,pageUrl:`${origin}/playground/app/${name}`});
+    const flow = await seed.createFlow(scope,{idempotencyKey:`${workspace}:flow`,name:'Release review walkthrough',description:'Overview → Settings → Billing. Walk each step and leave feedback where the journey breaks.',steps:[{...url('overview'),title:'Overview',anchor:{kind:'element',selector:'[data-huddle-id="summary-copy"]',stableKey:'[data-huddle-id="summary-copy"]',tag:'h2',label:'A calmer release week',quote:'',x:.5,y:.5}},{...url('settings'),title:'Workspace settings'},{...url('billing'),title:'Billing plan',anchor:{kind:'element',selector:'[data-huddle-id="billing-plan"]',stableKey:'[data-huddle-id="billing-plan"]',tag:'h2',label:'Team plan',quote:'',x:.5,y:.5}}]},signal);
+    await add('billing-plan','Team plan','Seat count is easy to miss after switching from Settings.',{...url('billing'),flowId:flow.flow.id,flowStepId:flow.flow.steps[2].id,journey:[{page:'/playground/app/overview',action:'navigate',at},{page:'/playground/app/overview',action:'click',label:'Settings',at},{page:'/playground/app/settings',action:'navigate',at},{page:'/playground/app/billing',action:'navigate',at}],anchor:{kind:'element',selector:'[data-huddle-id="billing-plan"]',stableKey:'[data-huddle-id="billing-plan"]',tag:'h2',label:'Team plan',quote:'',x:.5,y:.5,viewport:{width:390,height:844}}});
+    const progress = await add('settings-progress','Profile and notifications','Being fixed now: the save button label should say what it saves.',{...url('settings'),anchor:{kind:'element',selector:'#settings-form h2',tag:'h2',label:'Profile and notifications',quote:'',x:.5,y:.5,viewport:{width:1280,height:800}}});
+    await seed.update(scope,progress.thread.id,{idempotencyKey:`${workspace}:progress`,expectedVersion:1,status:'in_progress',assigneeId:actors.morgan.id},signal);
     if(workspace==='playground-busy') for(let n=0;n<65;n++) await add('shared-target','Launch checklist',`Busy workspace note ${n+1}: thread paging and dense shared anchors.`,{idempotencyKey:`${workspace}:busy:${n}`});
   }
   function session(request:Request):Session {const record = sessions.get(request.headers.get('X-Playground-Session') || ''); if(!record) throw new CollaborationError('unauthenticated','Choose a playground reviewer.');return record;}
@@ -50,9 +56,9 @@ export async function addPlayground(app:Express,backend:Backend,origin:string) {
   app.post('/playground/session',express.json({limit:'4kb'}),(request,response) => {
     if(!protect(request)) {response.sendStatus(403);return;}
     const {reviewer,scenario,capabilities} = request.body || {};
-    if((!Object.hasOwn(actors,reviewer)&&reviewer!=='anonymous') || !['populated','empty','busy'].includes(scenario) || !['full','basic'].includes(capabilities)) {response.sendStatus(400);return;}
+    if((!Object.hasOwn(actors,reviewer)&&reviewer!=='anonymous') || !['populated','empty','busy','isolated'].includes(scenario) || !['full','basic'].includes(capabilities)) {response.sendStatus(400);return;}
     const prior=sessions.get(request.get('X-Playground-Session')||''),anonymous=reviewer==='anonymous',actor=anonymous?(prior?.anonymous?prior.actor:createAnonymousIdentity()):actors[reviewer as keyof typeof actors],placeholderName=anonymous?(prior?.placeholderName||actor.name):undefined;
-    const token = randomUUID(), workspace = scenario==='empty'?'playground-empty':scenario==='busy'?'playground-busy':'playground';
+    const token = randomUUID(), workspace = scenario==='isolated'?(prior?.workspace.startsWith('playground-isolated-')?prior.workspace:'playground-isolated-'+randomUUID()):scenario==='empty'?'playground-empty':scenario==='busy'?'playground-busy':'playground'; // isolated: disposable per-tab workspace for automated tests
     if(sessions.size>=256) sessions.delete(sessions.keys().next().value!);
     sessions.set(token,{actor,workspace,guest:reviewer==='guest',capabilities:capabilities==='full'?full:basic,fault:'normal',anonymous,placeholderName});response.json({token,actor,workspace,anonymous});
   });
@@ -75,7 +81,7 @@ export async function addPlayground(app:Express,backend:Backend,origin:string) {
     const nonce=randomUUID(),partner=origin.replace('//localhost:','//127.0.0.1:');response.setHeader('Content-Security-Policy',`default-src 'none'; script-src 'self'; style-src 'self' 'nonce-${nonce}'; connect-src 'self'; frame-src 'self' blob: ${partner}; frame-ancestors 'self'${file==='frame.html'?' '+origin:''}; img-src 'self' blob: data:; base-uri 'none'; form-action 'self'`);response.type('html').send((await readFile(resolve(root,file),'utf8')).replaceAll('__HUDDLE_NONCE__',nonce));
   };
   app.get(['/playground','/playground/'],html('index.html'));
-  app.get(['/playground/app/overview','/playground/app/settings','/playground/app/embeds'],html('app.html'));
+  app.get(['/playground/app/overview','/playground/app/settings','/playground/app/embeds','/playground/app/billing'],html('app.html'));
   app.get('/playground/app/frame',html('frame.html'));
   app.use('/playground',express.static(root,{index:false}));
 }

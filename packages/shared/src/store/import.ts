@@ -15,7 +15,8 @@ type Upload = {digest:string; chunks:number; bytes:number};
 type Preview = {uploadId:string; digest:string; mapping:ImportMapping};
 type Job = Preview & {previewId:string; scopes:Scope[]; expected:Counts};
 type Part = {position:number; processed:Counts; rejected:ImportJob['rejected']};
-const zero = (): Counts => ({threads:0,comments:0,history:0});
+const zero = (expected?:Counts): Counts => ({threads:0,comments:0,history:0,...(expected?.flows === undefined ? {} : {flows:0})});
+const kinds = (expected:Counts) => (['threads','comments','history','flows'] as const).filter(kind => kind !== 'flows' || expected.flows !== undefined);
 const unavailable = () => new CollaborationError('not_found','This import staging record is unavailable or expired.');
 export class FeedbackImports {
   private readonly validation;private readonly planner;
@@ -98,9 +99,9 @@ export class FeedbackImports {
   }
   private async progressIn(tx:Transaction,scope:Scope,id:string,actor:Identity,signal:AbortSignal): Promise<ImportJob> {
     const job = await this.owned<Job>(tx,'jobs',scope,id,actor); await this.authorize(job.data.scopes,actor,signal);
-    const processed = zero(), rejected:ImportJob['rejected'] = []; let done = true;
-    for(const selected of job.data.scopes) {const part = await tx.get<Part>('jobs',selected,`part:${id}`); if(!part) {done = false; continue;} if(part.actorId !== actor.id || part.expiresAt! <= Date.now()) throw unavailable(); for(const kind of ['threads','comments','history'] as const) processed[kind] += part.data.processed[kind]; rejected.push(...part.data.rejected);}
-    done &&= (['threads','comments','history'] as const).every(kind => processed[kind] === job.data.expected[kind]);
+    const processed = zero(job.data.expected), rejected:ImportJob['rejected'] = []; let done = true;
+    for(const selected of job.data.scopes) {const part = await tx.get<Part>('jobs',selected,`part:${id}`); if(!part) {done = false; continue;} if(part.actorId !== actor.id || part.expiresAt! <= Date.now()) throw unavailable(); for(const kind of kinds(job.data.expected)) processed[kind] = (processed[kind] ?? 0) + (part.data.processed[kind] ?? 0); rejected.push(...part.data.rejected);}
+    done &&= kinds(job.data.expected).every(kind => processed[kind] === job.data.expected[kind]);
     return {id,state:rejected.length ? 'failed' : done ? 'complete' : Object.values(processed).some(value => value > 0) ? 'running' : 'pending',expected:job.data.expected,processed,rejected,...(rejected.length ? {error:'Import stopped at conflicting destination data. Previously committed records remain available.'} : {})};
   }
   async progress(scope:Scope,id:string,external:AbortSignal): Promise<ImportJob> {
@@ -130,7 +131,7 @@ export class FeedbackImports {
           for(const record of records.slice(part.position,part.position+this.batchSize)) {
             if(job.expiresAt! <= Date.now()) throw unavailable();
             await this.authorize([scope,selected],actor,signal);
-            const parent = record.collection === 'threads' ? undefined : parents.get(record.row.threadId!)!, reason = (parent ? await this.planner.collision(tx,this.backend,data.datasetId,parent) : undefined) || await this.planner.collision(tx,this.backend,data.datasetId,record);
+            const parent = record.collection === 'threads' || record.collection === 'flows' ? undefined : parents.get(record.row.threadId!)!, reason = (parent ? await this.planner.collision(tx,this.backend,data.datasetId,parent) : undefined) || await this.planner.collision(tx,this.backend,data.datasetId,record);
             if(reason) {part.rejected.push({recordId:record.source.id,reason}); changed = true; break;}
             const existing = await tx.get(record.collection,selected,record.row.id), receipt = await tx.get<Receipt>('provenance',selected,record.receipt);
             const published = parent ? await tx.get('threads',selected,parent.row.id) : undefined;
@@ -141,13 +142,14 @@ export class FeedbackImports {
             }
             if(part.rejected.length) break;
             if(!existing) {
-              const staging = record.collection === 'threads' ? {} : {status:'importing',actorId:actor.id,expiresAt:job.expiresAt};
+              const staging = record.collection === 'threads' || record.collection === 'flows' ? {} : {status:'importing',actorId:actor.id,expiresAt:job.expiresAt};
               await tx.put(record.collection,{...record.row,...staging},true);
               if(record.collection === 'threads') await this.event(tx,selected,record.row.id);
+              else if(record.collection === 'flows') await this.event(tx,selected,(record.row.data as {threadId:string}).threadId);
             }
             else if(parent && !published && existing.status === 'importing') await tx.put(record.collection,{...existing,actorId:actor.id,expiresAt:Math.max(existing.expiresAt || 0,job.expiresAt!)},false);
             if(!receipt) await tx.put('provenance',{...selected,id:record.receipt,time:'',data:{hash:record.hash,binding:record.binding,id:record.row.id} satisfies Receipt},true);
-            part.processed[record.collection]++; part.position++; changed = true;
+            part.processed[record.collection] = (part.processed[record.collection] ?? 0)+1; part.position++; changed = true;
           }
           if(changed) await tx.put('jobs',{...selected,id:partId,time:'',actorId:actor.id,expiresAt:job.expiresAt,data:part},!previous); return changed;
         });

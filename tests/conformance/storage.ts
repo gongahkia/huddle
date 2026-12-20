@@ -3,6 +3,7 @@ import {CollaborationError,type Create,type Detail,type Identity,type Scope,type
 import {ReviewStore,type Authorization,type Authorize} from '../../packages/host/src/store';
 import type {Backend} from '../../packages/host/src/backend';
 import {commentConformance} from './comments';
+import {flowConformance} from './flows';
 
 export type StorageFixture = {backend: Backend; cleanup(): Promise<void>};
 export function storageConformance(name: string,fixture: () => Promise<StorageFixture>) {
@@ -155,4 +156,5 @@ export function storageConformance(name: string,fixture: () => Promise<StorageFi
     });
   });
   commentConformance(name,fixture);
+  flowConformance(name,fixture); // ADR 0003 part C
 }
