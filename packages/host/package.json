@@ -6,6 +6,9 @@
   "engines": {
     "node": ">=24.21.0 <25"
   },
+  "bin": {
+    "huddle": "./dist/cli.js"
+  },
   "dependencies": {
     "zod": "4.6.7"
   },
