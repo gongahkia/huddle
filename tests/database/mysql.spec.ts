@@ -6,6 +6,7 @@ import {mysqlCluster} from '../fixtures/mysql-cluster';
 import {storageConformance} from '../conformance/storage';
 import {exportConformance} from '../conformance/exports';
 import {importConformance} from '../conformance/imports';
+import {attachmentConformance} from '../conformance/attachments';
 
 let cluster: Awaited<ReturnType<typeof mysqlCluster>>;
 beforeAll(async () => {cluster = await mysqlCluster(); console.log(`Task-owned MySQL fixture: ${cluster.version}`);}); afterAll(async () => {if(cluster) await cluster.close();});
@@ -16,6 +17,7 @@ const freshStorage = async () => {
 storageConformance('MySQL',freshStorage);
 exportConformance('MySQL',freshStorage);
 importConformance('MySQL',freshStorage);
+attachmentConformance('MySQL',freshStorage);
 const scope = {workspace:'host:team',environment:'preview'}, signal = () => new AbortController().signal;
 const auth = async () => ({actor:{id:'host:alex',name:'Alex'},capabilities:{mentions:false,assignment:false,directory:false}});
 const input = () => ({idempotencyKey:crypto.randomUUID(),page:'/',pageUrl:'https://example.test/',anchor:{kind:'page' as const,selector:'body',label:'Page',quote:'',x:0,y:0},body:'Persistent'});

@@ -113,3 +113,18 @@ it('fails a partially emitted download instead of appending a successful error d
   const handler = createHostHandler({...options,async api(request,signal) {return Object.assign(await api(request,signal),{async export() {return {filename:'review.json',contentType:'application/json',chunks:(async function*() {try {yield new TextEncoder().encode('{"complete":'); throw new Error('private storage failure');} finally {released = true;}})()};}});}});
   const response = await handler(request('/exports','POST',{scope:{workspace:'team',environments:['preview']},format:'json'})); await expect(response.text()).rejects.toBeDefined(); expect(released).toBe(true);
 });
+it('uploads attachments as raw image bodies, downloads them sandboxed per scope and round-trips the browser adapter',async () => {
+  const {png} = await import('./fixtures/images'), image = png(20,10);
+  const capable: HostHttpOptions = {...options,api(request) {const session = request.headers.get('Cookie'); return new ReviewStore(backend,async () => {if(session !== 'session=alex') throw new CollaborationError('forbidden','Denied.'); return {actor:{id:'host:alex',name:'Alex'},capabilities:{mentions:false,assignment:false,directory:false,attachments:true}};});}}, handler = createHostHandler(capable);
+  const raw = (body: BodyInit,headers: Record<string,string>) => new Request(base+'/attachments'+query,{method:'POST',headers:{Cookie:'session=alex',Origin:'http://host.test','X-Fixture-CSRF':'fixture',...headers},body});
+  expect((await handler(raw(new Blob([image as BlobPart]),{'Content-Type':'application/json','X-Huddle-Attachment':'{"width":20,"height":10}'}))).status).toBe(400);
+  expect((await handler(raw(new Blob([image as BlobPart]),{'Content-Type':'image/png'}))).status).toBe(400);
+  expect((await handler(raw(new Blob([image as BlobPart]),{'Content-Type':'image/png','X-Huddle-Attachment':'{"width":20,"height":10}','X-Fixture-CSRF':'wrong'}))).status).toBe(403);
+  const created = await handler(raw(new Blob([image as BlobPart]),{'Content-Type':'image/png','X-Huddle-Attachment':'{"width":20,"height":10}'})); expect(created.status).toBe(201); const ref = await created.json();
+  const fetched = await handler(request(`/attachments/${ref.id}${query}`)); expect(fetched.headers.get('Content-Type')).toBe('image/png'); expect(fetched.headers.get('Content-Security-Policy')).toContain('sandbox'); expect(fetched.headers.get('Cache-Control')).toBe('private, no-store'); expect(new Uint8Array(await fetched.arrayBuffer())).toEqual(image);
+  expect((await handler(request(`/attachments/${ref.id}${query}`,'GET',undefined,'morgan'))).status).toBe(403);
+  const adapter = createHttpAdapter({fetch: (url,init) => handler(new Request(new URL(String(url),'http://host.test'),{...init,headers:{...Object.fromEntries(new Headers(init?.headers)),Cookie:'session=alex',Origin:'http://host.test','X-Fixture-CSRF':'fixture'}}))});
+  const second = await adapter.uploadAttachment!(scope,{contentType:'image/png',width:20,height:10,capture:{method:'display',viewport:{width:800,height:600},devicePixelRatio:1},chunks:(async function*() {yield image;})()},new AbortController().signal);
+  expect(second).toMatchObject({width:20,height:10,capture:{method:'display'}}); const saved = await adapter.create(scope,{...input(),anchor:{...input().anchor,kind:'page' as const},attachmentIds:[second.id]},new AbortController().signal); expect(saved.comments.items[0].attachments?.[0].id).toBe(second.id);
+  const download = await adapter.attachment!(scope,second.id,new AbortController().signal); const parts: Uint8Array[] = []; for await(const part of download.chunks) parts.push(part); expect(parts[0]).toEqual(image);
+});

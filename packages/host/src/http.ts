@@ -3,7 +3,7 @@ import {httpSchemas} from '../../shared/src/protocol';
 import {z} from 'zod';
 import {abortable} from './cancellation';
 import {detailSchema,listSchema,scopeSchema,validate} from './validation';
-export type HostApi = Pick<CollaborationAdapter,'session'|'list'|'detail'|'create'|'reply'|'update'|'changes'|'directory'> & Partial<Pick<CollaborationAdapter,'export'|'stageImport'|'previewImport'|'executeImport'|'importProgress'>>;
+export type HostApi = Pick<CollaborationAdapter,'session'|'list'|'detail'|'create'|'reply'|'update'|'changes'|'directory'> & Partial<Pick<CollaborationAdapter,'export'|'stageImport'|'previewImport'|'executeImport'|'importProgress'|'uploadAttachment'|'attachment'>>;
 export type HostHttpOptions = {
   api(request: Request,signal: AbortSignal): HostApi | Promise<HostApi>;
   verifyMutation(request: Request,signal: AbortSignal): void | Promise<void>;
@@ -71,7 +71,8 @@ export function createHostHandler(input: HostHttpOptions): HostHandler {
         const url = new URL(request.url); if(!url.pathname.startsWith(options.basePath+'/')) throw new CollaborationError('not_found','Review endpoint is unavailable.');
         const path = url.pathname.slice(options.basePath.length), method = request.method.toUpperCase(), mutation = ['POST','PATCH'].includes(method);
         if(!['GET','POST','PATCH'].includes(method)) throw new CollaborationError('not_found','Review endpoint is unavailable.');
-        if(mutation) {await abortable(async () => options.verifyMutation(request,signal),signal); if(!/^application\/json(?:\s*;|$)/i.test(request.headers.get('Content-Type') || '')) throw new CollaborationError('validation','Use application/json for feedback requests.');}
+        const upload = path === '/attachments' && method === 'POST', image = /^image\/(png|jpeg|webp)$/i.exec(request.headers.get('Content-Type') || '');
+        if(mutation) {await abortable(async () => options.verifyMutation(request,signal),signal); if(upload ? !image : !/^application\/json(?:\s*;|$)/i.test(request.headers.get('Content-Type') || '')) throw new CollaborationError('validation',upload ? 'Upload a PNG, JPEG or WebP image body.' : 'Use application/json for feedback requests.');}
         const api = await abortable(async () => options.api(request,signal),signal);
         if(path === '/exports' && method === 'POST') {
           query(url,[]); const value = validate(httpSchemas.Export,await json(request,options.bodyLimitBytes,signal)); for(const environment of value.scope.environments) await api.session({workspace:value.scope.workspace,environment},signal); const download = await required(api.export).call(api,value.scope,value.format,signal);
@@ -82,6 +83,17 @@ export function createHostHandler(input: HostHttpOptions): HostHandler {
         if(method === 'GET' && path === '/session') return Response.json(await api.session(scope,signal),{headers});
         // Authorize before reading a potentially large upload or revealing unavailable host capabilities.
         await api.session(scope,signal);
+        const attachment = path.match(/^\/attachments\/([^/]+)$/);
+        if(method === 'GET' && attachment) {
+          const download = await required(api.attachment).call(api,scope,routeId(attachment[1]),signal), parts: Uint8Array[] = []; for await(const part of download.chunks) {if(!isByteChunk(part)) throw new CollaborationError('unavailable','Invalid attachment bytes.'); parts.push(part);}
+          if(!/^image\/(png|jpeg|webp)$/.test(download.contentType)) throw new CollaborationError('unavailable','Invalid attachment type.');
+          return new Response(new Blob(parts as BlobPart[]),{headers:{...headers,'Content-Type':download.contentType,'Content-Security-Policy':"default-src 'none'; sandbox",'Content-Disposition':'inline'}});
+        }
+        if(upload) {
+          let meta: unknown; try {meta = JSON.parse(request.headers.get('X-Huddle-Attachment') || '');} catch {throw new CollaborationError('validation','Describe the upload in the X-Huddle-Attachment header.');}
+          const parsed = validate(httpSchemas.AttachmentUpload,{...(meta && typeof meta === 'object' ? meta : {}),contentType: image![0].toLowerCase()});
+          const value = await required(api.uploadAttachment).call(api,scope,{...parsed,chunks: bytes(request,options.uploadLimitBytes,signal)},signal); signal.throwIfAborted(); return Response.json(value,{status: 201,headers});
+        }
         const detail = path.match(/^\/threads\/([^/]+)$/), replies = path.match(/^\/threads\/([^/]+)\/replies$/), job = path.match(/^\/imports\/jobs\/([^/]+)$/);
         let value: unknown, status = 200;
         if(method === 'GET' && path === '/threads') value = await api.list(scope,validate(listSchema,{page:params.page,status:params.status,cursor:params.cursor,limit:pageSize(params.limit)}),signal);

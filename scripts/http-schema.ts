@@ -10,9 +10,11 @@ function route(method: string,path: string,response: string,status = '200',body?
   const parameters: unknown[] = path === '/exports' ? [] : [parameter('workspace',true),parameter('environment',true)];
   for (const name of query) parameters.push(parameter(name,false,name === 'limit' ? {type: 'integer',minimum: 1,maximum: 100,default: 50} : name === 'status' ? {type: 'string',enum: ['open','in_progress','resolved']} : {type: 'string'}));
   if (path.includes('{id}')) parameters.push({name: 'id',in: 'path',required: true,schema: {type: 'string'}});
-  const responses: Record<string,unknown> = {[status]: {description: 'Success',content: response === 'Download' ? {'application/json': {schema: ref('FeedbackSnapshot')},'text/markdown': {schema: {type: 'string'}}} : json(ref(response))}};
+  const image = {'image/png': {schema: {type: 'string',format: 'binary'}},'image/jpeg': {schema: {type: 'string',format: 'binary'}},'image/webp': {schema: {type: 'string',format: 'binary'}}};
+  if (body === 'ImageBytes') parameters.push({name: 'X-Huddle-Attachment',in: 'header',required: true,description: 'JSON: width, height and optional capture metadata (AttachmentUpload without contentType, which comes from Content-Type).',schema: {type: 'string'}});
+  const responses: Record<string,unknown> = {[status]: {description: 'Success',content: response === 'Image' ? image : response === 'Download' ? {'application/json': {schema: ref('FeedbackSnapshot')},'text/markdown': {schema: {type: 'string'}}} : json(ref(response))}};
   for (const code of ['400','401','403','404','409','413','422','429','500','502','503','504']) responses[code] = {description: 'Typed sanitized failure',content: json(ref('Error'))};
-  const requestBody = body ? {required: true,content: body === 'UploadBytes' ? {'application/json': {schema: {type: 'string',format: 'binary'}}} : json(ref(body))} : undefined;
+  const requestBody = body ? {required: true,content: body === 'ImageBytes' ? image : body === 'UploadBytes' ? {'application/json': {schema: {type: 'string',format: 'binary'}}} : json(ref(body))} : undefined;
   (paths[path] ||= {})[method] = {operationId: `${method}${path.replace(/[^a-zA-Z]/g,'_')}`,parameters,...(requestBody ? {requestBody} : {}),responses};
 }
 route('get','/session','Session');
@@ -28,6 +30,8 @@ route('post','/imports/uploads','Upload','201','UploadBytes');
 route('post','/imports/previews','ImportPreview','200','PreviewRequest');
 route('post','/imports/jobs','ImportJob','202','Execute');
 route('get','/imports/jobs/{id}','ImportJob');
+route('post','/attachments','Attachment','201','ImageBytes'); // ADR 0003: requires the attachments capability
+route('get','/attachments/{id}','Image');
 const components = {schemas: Object.fromEntries(Object.entries(schemas).map(([name,schema]) => {
   const {$schema: _dialect,...value} = z.toJSONSchema(schema);
   // Embedded JSON Schema references resolve against the OpenAPI document root.

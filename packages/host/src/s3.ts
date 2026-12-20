@@ -4,6 +4,7 @@ import {DocumentBackend,installDocument,type DocumentOptions,type DocumentTransp
 // S3-compatible object store (AWS S3, Cloudflare R2, MinIO, …) using conditional PUT for compare-and-swap.
 export type S3Options = {
   endpoint: string; region: string; bucket: string; key?: string;
+  blobPrefix?: string; // attachment objects: <blobPrefix>sha256/<digest>; default beside the document key
   accessKeyId: string; secretAccessKey: string; sessionToken?: string;
   fetch?: typeof fetch; timeoutMs?: number;
 };
@@ -27,8 +28,9 @@ export function s3Transport(options: S3Options): DocumentTransport {
   const endpoint = new URL(options.endpoint); if (endpoint.protocol !== 'https:' && !['localhost','127.0.0.1','[::1]'].includes(endpoint.hostname)) throw new Error('Use an HTTPS S3 endpoint; plain HTTP is allowed only for loopback test servers.');
   if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(options.bucket)) throw new Error('Invalid S3 bucket name.');
   const key = options.key ?? 'huddle/feedback.json'; if (!key || key.startsWith('/') || key.length > 1024) throw new Error('Invalid S3 object key.');
-  const url = new URL(endpoint.pathname.replace(/\/$/,'')+'/'+options.bucket+'/'+encodePath(key),endpoint), call = options.fetch ?? fetch, timeout = options.timeoutMs ?? 15000;
-  const request = async (method: 'GET' | 'PUT',headers: Record<string,string>,body: Uint8Array,signal: AbortSignal) => call(url,{method,headers: signV4({method,url,headers,body,region: options.region,accessKeyId: options.accessKeyId,secretAccessKey: options.secretAccessKey,sessionToken: options.sessionToken}),body: method === 'PUT' ? new Uint8Array(body) as Uint8Array<ArrayBuffer> : undefined,signal: AbortSignal.any([signal,AbortSignal.timeout(timeout)]),redirect: 'error'});
+  const blobPrefix = options.blobPrefix ?? key.replace(/[^/]*$/,'')+'blobs/'; if (blobPrefix.startsWith('/') || blobPrefix.length > 900 || (blobPrefix && !blobPrefix.endsWith('/'))) throw new Error('Invalid S3 blob prefix; end it with "/".');
+  const objectUrl = (name: string) => new URL(endpoint.pathname.replace(/\/$/,'')+'/'+options.bucket+'/'+encodePath(name),endpoint), call = options.fetch ?? fetch, timeout = options.timeoutMs ?? 15000;
+  const request = async (method: 'GET' | 'PUT',headers: Record<string,string>,body: Uint8Array,signal: AbortSignal,url = objectUrl(key)) => call(url,{method,headers: signV4({method,url,headers,body,region: options.region,accessKeyId: options.accessKeyId,secretAccessKey: options.secretAccessKey,sessionToken: options.sessionToken}),body: method === 'PUT' ? new Uint8Array(body) as Uint8Array<ArrayBuffer> : undefined,signal: AbortSignal.any([signal,AbortSignal.timeout(timeout)]),redirect: 'error'});
   const fail = async (response: Response) => {await response.body?.cancel(); return new Error(`S3 request for ${options.bucket}/${key} failed with HTTP ${response.status}.`);};
   return {
     description: `s3://${options.bucket}/${key}`,
@@ -43,6 +45,17 @@ export function s3Transport(options: S3Options): DocumentTransport {
       const response = await request('PUT',{'content-type': 'application/json',...(expected ? {'if-match': expected} : {'if-none-match': '*'})},body,signal);
       if (response.status === 412 || response.status === 409) {await response.body?.cancel(); return 'conflict';} // 409: concurrent conditional write in progress
       const etag = response.headers.get('etag'); if (!response.ok || !etag) throw await fail(response); await response.body?.cancel(); return etag;
+    },
+    blobs: { // content-addressed and create-only: an existing object with this digest already holds these bytes
+      async put(digest,body,contentType,signal) {
+        if (!/^[a-f0-9]{64}$/.test(digest) || sha256(body) !== digest) throw new Error('S3 blob digest mismatch.');
+        const response = await request('PUT',{'content-type': contentType,'if-none-match': '*'},body,signal,objectUrl(`${blobPrefix}sha256/${digest}`));
+        if (response.status === 412 || response.status === 409) {await response.body?.cancel(); return;} if (!response.ok) throw await fail(response); await response.body?.cancel();
+      },
+      async get(digest,signal) {
+        if (!/^[a-f0-9]{64}$/.test(digest)) return undefined; const response = await request('GET',{},new Uint8Array(),signal,objectUrl(`${blobPrefix}sha256/${digest}`));
+        if (response.status === 404) {await response.body?.cancel(); return undefined;} if (!response.ok) throw await fail(response); return new Uint8Array(await response.arrayBuffer());
+      },
     },
   };
 }
