@@ -3,7 +3,7 @@ import {httpSchemas} from '../../shared/src/protocol';
 import {z} from 'zod';
 import {abortable} from './cancellation';
 import {detailSchema,listSchema,scopeSchema,validate} from './validation';
-export type HostApi = Pick<CollaborationAdapter,'session'|'list'|'detail'|'create'|'reply'|'update'|'changes'|'directory'> & Partial<Pick<CollaborationAdapter,'export'|'stageImport'|'previewImport'|'executeImport'|'importProgress'>>;
+export type HostApi = Pick<CollaborationAdapter,'session'|'list'|'detail'|'create'|'reply'|'update'|'changes'|'directory'> & Partial<Pick<CollaborationAdapter,'export'|'stageImport'|'previewImport'|'executeImport'|'importProgress'|'editComment'|'deleteComment'|'react'|'search'>>;
 export type HostHttpOptions = {
   api(request: Request,signal: AbortSignal): HostApi | Promise<HostApi>;
   verifyMutation(request: Request,signal: AbortSignal): void | Promise<void>;
@@ -47,6 +47,7 @@ function query(url: URL,allowed: string[]): Record<string,string> {
 const pageSize = (value: string | undefined) => {if(value === undefined) return undefined; if(!/^[1-9]\d{0,2}$/.test(value)) throw new CollaborationError('validation','Choose a feedback page limit from 1 to 100.'); return Number(value);};
 const routeId = (value: string) => {try {return validate(z.string().min(1).max(512),decodeURIComponent(value));} catch {throw new CollaborationError('validation','Invalid feedback record identifier.');}};
 function required<T>(value: T | undefined): T {if(value === undefined) throw new CollaborationError('unavailable','This host has not configured feedback transfers.'); return value;}
+function v3<T>(value: T | undefined): T {if(value === undefined) throw new CollaborationError('not_found','Review endpoint is unavailable.'); return value;}
 async function downloadResponse(download: Download,format: 'json'|'markdown',signal: AbortSignal,abort: () => void,cleanup: () => void) {
   if(typeof download.filename !== 'string' || !download.filename || download.filename.length > 200) throw new CollaborationError('unavailable','The host returned an invalid feedback download.');
   const iterator = download.chunks[Symbol.asyncIterator](); let closed = false, streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
@@ -77,12 +78,12 @@ export function createHostHandler(input: HostHttpOptions): HostHandler {
           query(url,[]); const value = validate(httpSchemas.Export,await json(request,options.bodyLimitBytes,signal)); for(const environment of value.scope.environments) await api.session({workspace:value.scope.workspace,environment},signal); const download = await required(api.export).call(api,value.scope,value.format,signal);
           const response = await downloadResponse(download,value.format,signal,() => controller.abort(),cleanup); streaming = true; return response;
         }
-        const extra = path === '/threads' && method === 'GET' ? ['page','status','cursor','limit'] : /^\/threads\/[^/]+$/.test(path) && method === 'GET' ? ['commentsCursor','historyCursor','limit'] : path === '/changes' ? ['cursor'] : path === '/directory' ? ['search','cursor'] : [];
+        const extra = path === '/threads' && method === 'GET' ? ['page','status','cursor','limit'] : /^\/threads\/[^/]+$/.test(path) && method === 'GET' ? ['commentsCursor','historyCursor','limit'] : path === '/changes' ? ['cursor'] : path === '/directory' ? ['search','cursor'] : path === '/search' ? ['text','status','cursor','limit'] : [];
         const params = query(url,['workspace','environment',...extra]), scope: Scope = validate(scopeSchema,{workspace:params.workspace,environment:params.environment});
         if(method === 'GET' && path === '/session') return Response.json(await api.session(scope,signal),{headers});
         // Authorize before reading a potentially large upload or revealing unavailable host capabilities.
         await api.session(scope,signal);
-        const detail = path.match(/^\/threads\/([^/]+)$/), replies = path.match(/^\/threads\/([^/]+)\/replies$/), job = path.match(/^\/imports\/jobs\/([^/]+)$/);
+        const detail = path.match(/^\/threads\/([^/]+)$/), replies = path.match(/^\/threads\/([^/]+)\/replies$/), job = path.match(/^\/imports\/jobs\/([^/]+)$/), comment = path.match(/^\/threads\/([^/]+)\/comments\/([^/]+)(\/delete|\/reactions)?$/);
         let value: unknown, status = 200;
         if(method === 'GET' && path === '/threads') value = await api.list(scope,validate(listSchema,{page:params.page,status:params.status,cursor:params.cursor,limit:pageSize(params.limit)}),signal);
         else if(method === 'GET' && detail) value = await api.detail(scope,routeId(detail[1]),validate(detailSchema,{commentsCursor:params.commentsCursor,historyCursor:params.historyCursor,limit:pageSize(params.limit)}),signal);
@@ -94,6 +95,14 @@ export function createHostHandler(input: HostHttpOptions): HostHandler {
         else if(method === 'POST' && path === '/imports/uploads') {let complete = false; const upload = new AbortController(), uploadSignal = AbortSignal.any([signal,upload.signal]); const chunks = (async function*() {yield* bytes(request,options.uploadLimitBytes,uploadSignal); complete = true;})(); try {value = await required(api.stageImport).call(api,scope,chunks,signal); if(!complete) throw new CollaborationError('unavailable','The host did not consume the complete import.');} finally {if(!complete) upload.abort(); await chunks.return(undefined);} status = 201;}
         else if(method === 'POST' && path === '/imports/previews') value = await required(api.previewImport).call(api,scope,validate(httpSchemas.PreviewRequest,await json(request,options.bodyLimitBytes,signal)),signal);
         else if(method === 'POST' && path === '/imports/jobs') {value = await required(api.executeImport).call(api,scope,validate(httpSchemas.Execute,await json(request,options.bodyLimitBytes,signal)),signal); status = 202;}
+        // v3 comment operations (ADR 0003 part A); absent host methods are unavailable endpoints
+        else if(comment && method === (comment[3] ? 'POST' : 'PATCH')) {
+          const [threadId,commentId] = [routeId(comment[1]),routeId(comment[2])], body = await json(request,options.bodyLimitBytes,signal);
+          if(!comment[3]) value = await v3(api.editComment).call(api,scope,threadId,commentId,validate(httpSchemas.EditComment,body),signal);
+          else if(comment[3] === '/delete') value = await v3(api.deleteComment).call(api,scope,threadId,commentId,validate(httpSchemas.DeleteComment,body),signal);
+          else value = await v3(api.react).call(api,scope,threadId,commentId,validate(httpSchemas.React,body),signal);
+        }
+        else if(method === 'GET' && path === '/search') value = await v3(api.search).call(api,scope,validate(httpSchemas.SearchQuery,{text:params.text,status:params.status,cursor:params.cursor,limit:params.limit === undefined ? undefined : pageSize(params.limit)}),signal);
         else if(method === 'GET' && job) value = await required(api.importProgress).call(api,scope,routeId(job[1]),signal);
         else throw new CollaborationError('not_found','Review endpoint is unavailable.');
         signal.throwIfAborted(); return Response.json(value,{status,headers});
