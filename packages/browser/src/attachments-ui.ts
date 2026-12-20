@@ -14,7 +14,7 @@ export function createAttachments(c: Context) {
   let drafts: Draft[] = [], capturing = false, menu = false, viewer: HTMLElement | undefined;
   const urls = new Map<string,Promise<string>>();
   const make = <K extends keyof HTMLElementTagNameMap>(tag: K,text?: string,cls?: string) => {const node = document.createElement(tag); if (text !== undefined) node.textContent = text; if (cls) node.className = cls; return node;};
-  const control = (label: string,name: Icon,run: () => void,id: string) => {const node = make('button',undefined,'action quiet'); node.type = 'button'; node.id = id; node.append(icon(name),make('span',label)); node.addEventListener('click',run); return node;};
+  const control = (label: string,name: Icon,run: () => void,id: string) => {const node = make('button',undefined,'action quiet'); node.type = 'button'; node.id = id; node.setAttribute('aria-label',label); node.append(icon(name),make('span',label)); node.addEventListener('click',run); return node;};
   const describe = (shot: Pick<AttachmentRef,'width' | 'height' | 'capture'>) => `${shot.width} × ${shot.height}${shot.capture ? shot.capture.method === 'display' ? ' · exact capture' : ' · page render' : ''}`;
   async function add(files: Iterable<File>) {
     for (const file of files) {
@@ -68,7 +68,7 @@ export function createAttachments(c: Context) {
       if (menu) {
         const list = make('div',undefined,'attach-menu'), file = make('input'), dom = control(capturing ? 'Capturing…' : 'Screenshot','camera',() => {menu = false; void capture('dom');},'huddle-capture-dom'), pick = control('Attach image','image',() => file.click(),'huddle-attach-image');
         list.id = 'huddle-attach-menu'; file.type = 'file'; file.accept = TYPES.join(','); file.multiple = true; file.hidden = true; file.addEventListener('change',() => {menu = false; void add(file.files || []);});
-        dom.title = 'Render the page or an area in the browser. Some content, like video, may be omitted.'; pick.title = 'Choose an image. You can also paste or drop one into the comment.'; dom.disabled = pick.disabled = off;
+        dom.append(make('small','Capture the page or drag an area')); pick.append(make('small','Or paste or drop one into the comment')); dom.disabled = pick.disabled = off;
         list.addEventListener('keydown',event => {if (event.key === 'Escape') {event.preventDefault(); event.stopPropagation(); menu = false; c.render(); c.focus('huddle-attach');}}); list.append(dom,pick,file); wrap.append(list);
       }
       tools.append(wrap);

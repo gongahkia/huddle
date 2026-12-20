@@ -10,14 +10,14 @@ export function mentionQuery(value:string,caret:number):Selection | undefined {
 type Options = {
   textarea:HTMLTextAreaElement;parent:HTMLElement;selected:Identity[];signal:AbortSignal;
   search(query:{search?:string;cursor?:string},signal:AbortSignal):Promise<Page<Identity>>;
-  change(selected:Identity[]):void;error(value:unknown):void;
+  change(selected:Identity[]):void;error(value:unknown):void;avatar?(member:Identity):Element;
 };
 export function attachMentions(options:Options):() => void {
   const {textarea,parent}=options,life=new AbortController(),signal=AbortSignal.any([life.signal,options.signal]);
   const popup=document.createElement('div'),list=document.createElement('div'),status=document.createElement('p'),paging=document.createElement('div'),chips=document.createElement('div');
-  popup.className='mention-popup';popup.hidden=true;list.id='huddle-mention-suggestions';list.setAttribute('role','listbox');list.setAttribute('aria-label','Mention members');status.setAttribute('role','status');status.className='muted';paging.className='row mention-paging';chips.className='mention-chips';popup.append(status,list,paging);parent.append(popup,chips);
+  popup.className='mention-popup';popup.hidden=true;list.id='huddle-mention-suggestions';list.setAttribute('role','listbox');list.setAttribute('aria-label','Mention members');status.setAttribute('role','status');status.className='muted';paging.className='row mention-paging';chips.className='mention-chips';popup.append(list,paging,status);(textarea.closest('.editor')||parent).append(popup);parent.append(chips);
   textarea.setAttribute('aria-autocomplete','list');textarea.setAttribute('aria-haspopup','listbox');textarea.setAttribute('aria-controls',list.id);textarea.setAttribute('aria-describedby',[textarea.getAttribute('aria-describedby'),'huddle-mention-help'].filter(Boolean).join(' '));
-  const help=document.createElement('p');help.id='huddle-mention-help';help.className='composer-hint';help.textContent='Type @ to mention someone · up to 30 people';parent.append(help);
+  const help=document.createElement('p');help.id='huddle-mention-help';help.className='sr-only';help.textContent='Type @ to mention someone · up to 30 people';parent.append(help);
   const legacy=new Set(options.selected.filter(item=>!textarea.value.includes('@'+item.name)).map(item=>item.id));
   let selected=[...options.selected],items:Identity[]=[],active=0,selection:Selection|undefined,next:string|null=null,cursor:string|undefined,request:AbortController|undefined,timer:ReturnType<typeof setTimeout>|undefined,sequence=0,composing=false;
   function close() {clearTimeout(timer);request?.abort();sequence++;popup.hidden=true;textarea.removeAttribute('aria-activedescendant');}
@@ -33,7 +33,7 @@ export function attachMentions(options:Options):() => void {
   function draw() {
     list.replaceChildren();paging.replaceChildren();active=0;
     status.textContent=selected.length>=30?'Mention limit reached. Remove a mention to choose someone else.':items.length?'Choose a person · ↑ ↓ then Enter':'No matching members';
-    for(const [index,member] of items.entries()){const option=document.createElement('div');option.id='huddle-mention-option-'+index;option.setAttribute('role','option');option.className='mention-option';option.textContent=member.name;const disabled=selected.length>=30 && !selected.some(item=>item.id===member.id);option.setAttribute('aria-disabled',String(disabled));option.addEventListener('pointerdown',event=>event.preventDefault(),{signal});option.addEventListener('click',()=>{if(!disabled)choose(member);},{signal});list.append(option);}
+    for(const [index,member] of items.entries()){const option=document.createElement('div');option.id='huddle-mention-option-'+index;option.setAttribute('role','option');option.className='mention-option';if(options.avatar)option.append(options.avatar(member));option.append(member.name);const disabled=selected.length>=30 && !selected.some(item=>item.id===member.id);option.setAttribute('aria-disabled',String(disabled));option.addEventListener('pointerdown',event=>event.preventDefault(),{signal});option.addEventListener('click',()=>{if(!disabled)choose(member);},{signal});list.append(option);}
     const more=(label:string,run:()=>void)=>{const button=document.createElement('button');button.type='button';button.textContent=label;button.addEventListener('click',()=>{textarea.focus({preventScroll:true});run();},{signal});paging.append(button);};
     if(cursor)more('First suggestions',()=>{cursor=undefined;void load();});if(next)more('More suggestions',()=>{cursor=next!;void load();});highlight();
   }

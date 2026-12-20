@@ -41,7 +41,7 @@ Changing reviewer, dataset or capabilities reloads the sample application; chang
 | DOM changes | Rename, hide, remove and restore Delivery notes; check warnings and deliberate reattachment. |
 | Native surfaces/privacy | Preferences dialog, scrolling dialog content and excluded sample-data card. Inputs and excluded content must not be captured. |
 | Failures | Slow reads, failed writes with draft retention and deliberate retry, unavailable service, expiry/recovery and actual offline/online. |
-| Flows, board, journey (full capabilities) | The seeded **Release review walkthrough** flow (Overview → Settings → Billing, where Billing is a full page load), recording a new flow, Add this page/Add pinned step, reorder/remove, Open/Next/Previous step across document loads, Comment on this step, journey removal in the composer, Board filters and keyboard status changes, and **Basic** capabilities hiding all three. |
+| Flows, journey (full capabilities) | The seeded **Release review walkthrough** flow (Overview → Settings → Billing, where Billing is a full page load), recording a new flow, Add this page/Add pinned step, reorder/remove, Open/Next/Previous step across document loads, Comment on this step, journey removal in the composer, Board filters and keyboard status changes, and **Basic** capabilities hiding all three. |
 | Transfers | Complete JSON/Markdown download, import preview/mappings, explicit execution, progress and retained job recovery. Export a fixture snapshot to supply a valid import file. |
 
 Run the automated playground checks with the ordinary browser suite:

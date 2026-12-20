@@ -35,8 +35,8 @@ test('reviewers format, react, edit, search and delete their own comments by key
  await page.keyboard.press('Escape');await expect(confirm).toHaveCount(0);await expect(changed.getByRole('button',{name:'Delete comment',exact:true})).toBeFocused();
  await changed.getByRole('button',{name:'Delete comment',exact:true}).click();await confirm.getByRole('button',{name:'Delete',exact:true}).click();
  await expect(review.getByText('Comment deleted.',{exact:true})).toBeVisible();await expect(review.locator('article.comment.deleted')).toHaveCount(1);await expect(review.locator('article.comment').filter({hasText:token})).toHaveCount(0);
- await review.getByText('Thread history',{exact:true}).click();await expect(review.locator('summary').filter({hasText:'comment.deleted'})).toHaveCount(1);
- await review.getByRole('button',{name:'Back to comments',exact:true}).click();await review.getByRole('button',{name:'Search',exact:true}).click();await expect(review.getByText('No matching comments.',{exact:true})).toBeVisible();await review.getByRole('button',{name:'Clear search',exact:true}).click();await expect(review.getByRole('searchbox',{name:'Search comments',exact:true})).toBeFocused();
+ await review.getByText('Thread history',{exact:true}).click();await expect(review.locator('.history-entry summary').filter({hasText:'Deleted a comment'})).toHaveCount(1);
+ await review.getByRole('button',{name:'Back to thread',exact:true}).click();await review.getByRole('button',{name:'Back to comments',exact:true}).click();await review.getByRole('button',{name:'Search',exact:true}).click();await expect(review.getByText('No matching comments.',{exact:true})).toBeVisible();await review.getByRole('button',{name:'Clear search',exact:true}).click();await expect(review.getByRole('searchbox',{name:'Search comments',exact:true})).toBeFocused();
  await page.locator('#notifications summary').click();await expect(page.locator('#activity-events')).toContainText('Alex Rivera deleted',{timeout:5000});await expect(page.locator('#activity-events')).toContainText('Alex Rivera edited');
  expect(errors).toEqual([]);
 });

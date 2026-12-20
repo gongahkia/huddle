@@ -26,7 +26,7 @@ Native IndexedDB commits update records, history, change events and idempotency 
 
 For explicit cleanup, first export and verify complete JSON, then remove only `huddle-local:<namespace>` in the browser's IndexedDB inspector. Removing Huddle from the application never deletes feedback or other host storage. `options.adapter.storageInfo(signal)` reports the owned database name/dataset/size/limits; `cleanupImports(scope,signal,limit)` removes bounded expired staging through the same validated cleanup rules used by team storage. It does not delete published discussions.
 
-Local review enables flows and the triage board. The journey trail is off unless you pass `capabilities: {journey: true}` to `createLocalOptions`. See [flows, triage and journey](flows-triage-journey.md).
+Local review enables flows and triage statuses. The journey trail is off unless you pass `capabilities: {journey: true}` to `createLocalOptions`. See [flows, triage and journey](flows-triage-journey.md).
 
 ## Copy and transfer
 

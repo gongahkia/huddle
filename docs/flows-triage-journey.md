@@ -1,11 +1,11 @@
-# Flows, triage board and journey trail
+# Flows, triage and journey trail
 
 Part C of [ADR 0003](decisions/0003-review-contract-v3.md). These features help UI/UX engineers review journeys that span several pages. Each one is off unless the host turns on its capability in the session it returns. A host that enables none of them behaves exactly as before.
 
 | Capability | Enables |
 | --- | --- |
 | `flows` | Flow records, the **Flows** view, flow-step comments, `GET /threads?flowId=` |
-| `triage` | Thread and flow status `in_progress`, the **Board** view, the **Start progress** / **Stop progress** thread actions |
+| `triage` | Thread and flow status `in_progress`, the **Start progress** / **Stop progress** thread actions |
 | `journey` | A journey trail attached to new threads, shown in the composer and in the thread detail |
 
 The browser-local adapter (`createLocalOptions`) enables `flows` and `triage`. It enables `journey` only when you pass `capabilities: {journey: true}`. A host can still hide any feature in the widget with `capabilities: {flows: false}` and the like.
@@ -41,7 +41,7 @@ With `triage`, status can be `open`, `in_progress` or `resolved` on threads and 
 - readers see `in_progress` records as `open` in lists, details and flows;
 - a list filtered by `open` also returns `in_progress` records, merged in list order across pages.
 
-The **Board** view loads up to 50 recent threads per status across all pages. It shows one section per status. You can filter by flow (on the server), and by page, assignee and viewport width band (in the browser). Width bands come from the anchor's recorded viewport: narrow up to 640px, medium 641–1024px, wide above that, or unknown. Each card has a labelled native status `<select>`, so the keyboard changes it the same way it changes any select.
+The widget's **Board** view was removed in the December 2026 redesign; the `triage` capability, `in_progress` status and list filters by flow are unchanged in the contract and adapters.
 
 With triage on, the comments list no longer filters by status on the server. It lists all statuses and hides resolved threads in the browser unless **Show resolved** is checked, so `in_progress` threads stay visible.
 
@@ -64,6 +64,5 @@ Imports accept both formats. Flows are imported after their threads. Flow IDs, d
 ## Verification and limits
 
 - Storage conformance (`tests/conformance/flows.ts`) runs from `storageConformance`, so it covers SQLite, the simulated S3 and GitHub stores and a real bare git remote. PostgreSQL, MySQL and MongoDB run the same suite only when their fixtures are available. No such fixtures exist on the development host, so those three are typechecked only.
-- The browser test is `tests/browser/flows.spec.ts`, in Chromium and Firefox. It records a flow across a pushState page and a full document load, reorders the steps, walks them across document loads, posts a step comment after removing a journey step, and changes status from the board. Both views pass axe. WebKit is unverified on this host (missing `libicudata.so.74`).
-- The board shows the most recent 50 threads per status and does not page past them.
+- The browser test is `tests/browser/flows.spec.ts`, in Chromium and Firefox. It records a flow across a pushState page and a full document load, reorders the steps, walks them across document loads, posts a step comment after removing a journey step, and checks the panel with axe. WebKit is unverified on this host (missing `libicudata.so.74`).
 - The journey trail does not survive a full page load. This follows from the ADR's in-memory rule.
