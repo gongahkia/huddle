@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import type {Scope} from '../../shared/src/collaboration';
 import {CollaborationError,isCollaborationError} from '../../shared/src/collaboration';
-import {assertRemovable,collections,scopedTransaction,type Backend,type Collection,type RecordValue,type Scan,type Transaction} from './backend';
+import {assertRemovable,collections,scopedTransaction,type Backend,type BlobStore,type Collection,type RecordValue,type Scan,type Transaction} from './backend';
 import {abortable} from './cancellation';
 
 // One versioned JSON document holds the whole dataset; every write is a compare-and-swap on its version.
@@ -10,6 +10,7 @@ export interface DocumentTransport {
   readonly description: string;
   read(known: string | undefined,signal: AbortSignal): Promise<DocumentRead>; // undefined: no document; unchanged: known version is current
   write(body: Uint8Array,expected: string | undefined,signal: AbortSignal): Promise<string | 'conflict'>; // expected undefined: create only
+  blobs?: BlobStore; // optional attachment extension: immutable content-addressed objects beside the document, never inside it
 }
 export type DocumentOptions = {cursorSecret: string; maxDocumentBytes?: number; maxAttempts?: number};
 const format = 'huddle.document.v1', schemaVersion = '1';
@@ -47,6 +48,7 @@ function view(base: Dataset,signal: AbortSignal,writes?: Map<string,RecordValue 
     },
     async put(collection,record,insert) {
       signal.throwIfAborted(); if (!writes) throw new CollaborationError('unavailable','Feedback snapshots are read-only.'); check(collection);
+      if (collection === 'blobs') throw new CollaborationError('unavailable','Attachment bytes are never stored inside the feedback document.');
       const exists = read(collection,record,record.id) !== undefined; if (insert === exists) throw new CollaborationError('conflict','Feedback changed during the transaction.');
       const row: RecordValue = {workspace: record.workspace,environment: record.environment,id: record.id,time: record.time,data: structuredClone(record.data)};
       for (const field of fields) if (record[field] !== undefined) row[field] = record[field]; if (record.expiresAt !== undefined) row.expiresAt = record.expiresAt;
@@ -76,12 +78,12 @@ export async function installDocument(transport: DocumentTransport,signal: Abort
 }
 
 export class DocumentBackend implements Backend {
-  readonly datasetId: string; readonly cursorSecret: string;
+  readonly datasetId: string; readonly cursorSecret: string; readonly blobs: BlobStore | null;
   private cache: {version: string; data: Dataset}; private tail: Promise<void> = Promise.resolve(); private closed = false;
   private lifetime = new AbortController(); private readers = new Set<Promise<unknown>>(); private closing?: Promise<void>;
   private readonly maxBytes: number; private readonly attempts: number;
   protected constructor(private transport: DocumentTransport,initial: {version: string; data: Dataset},options: DocumentOptions) {
-    this.cache = initial; this.datasetId = initial.data.dataset; this.cursorSecret = options.cursorSecret;
+    this.blobs = transport.blobs ?? null; this.cache = initial; this.datasetId = initial.data.dataset; this.cursorSecret = options.cursorSecret;
     this.maxBytes = options.maxDocumentBytes ?? 32 * 1024 * 1024; this.attempts = options.maxAttempts ?? 8;
   }
   // Opening verifies an installed document and never creates one.

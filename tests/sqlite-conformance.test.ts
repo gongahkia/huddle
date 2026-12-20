@@ -5,12 +5,14 @@ import {expect,it} from 'vitest';
 import {installSqlite,SqliteBackend} from '../packages/host/src/sqlite';
 import {ReviewStore} from '../packages/host/src/store';
 import {storageConformance} from './conformance/storage';
+import {attachmentConformance} from './conformance/attachments';
 
-storageConformance('SQLite',async () => {
+const sqliteFixture = async () => {
   const directory = await mkdtemp(join(tmpdir(),'huddle-sqlite-v2-')), path = join(directory,'feedback.sqlite'); installSqlite(path);
   const backend = new SqliteBackend(path);
   return {backend,async cleanup() {await backend.close(); await rm(directory,{recursive:true,force:true});}};
-});
+};
+storageConformance('SQLite',sqliteFixture); attachmentConformance('SQLite',sqliteFixture);
 it('requires explicit installation and preserves metadata/discussion across reopen and repeated setup',async () => {
   const directory = await mkdtemp(join(tmpdir(),'huddle-sqlite-install-')), path = join(directory,'feedback.sqlite'); let backend: SqliteBackend | undefined;
   try {

@@ -1,3 +1,4 @@
+import './capture-base'; // records this script's URL for the separately loaded capture script
 import {mount} from './index';
 import {createLocalOptions} from './local';
 const script=document.currentScript as HTMLScriptElement|null;

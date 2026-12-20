@@ -21,10 +21,10 @@ export function selectorFor(el: Element): string {
   const parts: string[] = [];
   for (let node: Element | null = el, depth = 0; node && depth < 40; node = node.parentElement, depth++) {
     const stable = stableKey(node);
-    if (stable && node.ownerDocument.querySelectorAll(stable).length === 1) {parts.unshift(stable); break;}
+    if (stable && (node.getRootNode() as ParentNode).querySelectorAll(stable).length === 1) {parts.unshift(stable); break;} // unique within its document or shadow root
     const tag = node.tagName.toLowerCase();
     if (tag === 'body' || tag === 'html') {parts.unshift(tag); break;}
-    const peers = node.parentElement ? [...node.parentElement.children].filter(p => p.tagName === node!.tagName) : [node];
+    const parent = node.parentElement || node.parentNode as ParentNode | null, peers = parent ? [...parent.children].filter(p => p.tagName === node!.tagName) : [node];
     parts.unshift(`${tag}:nth-of-type(${peers.indexOf(node) + 1})`);
   }
   const selector = parts.join(' > ');
@@ -41,6 +41,50 @@ function contextFor(el: Element): string {
   return '';
 }
 export function pageAnchor(): Anchor {return {kind: 'page', selector: 'body', label: 'This page', quote: '', x: .95, y: .05};}
+// Selector paths from the mounting document through same-origin iframes, then through open shadow roots (ADR 0003).
+export function pathOf(el: Element, top: Window = window): {frames?: string[]; shadowHosts?: string[]} | null {
+  const shadowHosts: string[] = [], frames: string[] = [];
+  let root = el.getRootNode();
+  for (let depth = 0; root.nodeType === 11 && 'host' in root; depth++) {if (depth >= 16) return null; const shadowHost = (root as ShadowRoot).host, selector = selectorFor(shadowHost); if (!selector) return null; shadowHosts.unshift(selector); root = shadowHost.getRootNode();}
+  for (let win: Window | null = (root as Document).defaultView, depth = 0; win && win !== top; win = win.parent === win ? null : win.parent, depth++) {
+    const frame = win.frameElement; if (!frame) break; if (depth >= 16 || frame.getRootNode() !== frame.ownerDocument) return null; // frames inside shadow roots are unsupported
+    const selector = selectorFor(frame); if (!selector) return null; frames.unshift(selector);
+  }
+  return {...(frames.length ? {frames} : {}), ...(shadowHosts.length ? {shadowHosts} : {})};
+}
+export function scopeFor(anchor: Pick<Anchor, 'frames' | 'shadowHosts'>, doc: Document = document): Document | ShadowRoot | null {
+  let root: Document | ShadowRoot = doc;
+  const one = (selector: string) => {try {const all = root.querySelectorAll(selector); return all.length === 1 ? all[0] : null;} catch {return null;}};
+  for (const selector of anchor.frames || []) {const frame = one(selector); let inner: Document | null = null; try {inner = frame && /^i?frame$/i.test(frame.tagName) ? (frame as HTMLIFrameElement).contentDocument : null;} catch { /* cross-origin */ } if (!inner) return null; root = inner;}
+  for (const selector of anchor.shadowHosts || []) {const host = one(selector); if (!host?.shadowRoot) return null; root = host.shadowRoot;}
+  return root;
+}
+// Elements Huddle cannot look inside: canvas/media, cross-origin frames and likely closed shadow hosts get region pins.
+export function opaque(el: Element): boolean {
+  if (/^(canvas|video|embed|object)$/i.test(el.tagName)) return true;
+  if (/^i?frame$/i.test(el.tagName)) {try {return !(el as HTMLIFrameElement).contentDocument;} catch {return true;}}
+  return el.tagName.includes('-') && !el.shadowRoot && !el.childElementCount && el.getBoundingClientRect().width > 0; // heuristic: closed shadow roots are not observable
+}
+export function regionAnchor(el: Element, rect: {x: number; y: number; width: number; height: number}, top: Window = window): Anchor | null {
+  const path = pathOf(el, top); if (!path) return null;
+  const unit = (v: number) => Math.max(0, Math.min(1, v));
+  const x = unit(rect.x), y = unit(rect.y);
+  return {...buildAnchor(el, {x, y}), ...path, kind: 'region', region: {width: Math.min(1 - x, unit(rect.width)), height: Math.min(1 - y, unit(rect.height))}};
+}
+// A rect in the mounting window's viewport, plus the visible clip through every enclosing frame.
+export function viewportRect(el: Element, top: Window = window) {
+  const r = el.getBoundingClientRect(); let left = r.left, upper = r.top, clip = {left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity};
+  for (let win: Window | null = el.ownerDocument.defaultView, depth = 0; win && win !== top && depth < 16; win = win.parent === win ? null : win.parent, depth++) {
+    const frame = win.frameElement; if (!frame) break; const f = frame.getBoundingClientRect(), x = f.left + frame.clientLeft, y = f.top + frame.clientTop;
+    left += x; upper += y; clip = {left: Math.max(clip.left + x, x), top: Math.max(clip.top + y, y), right: Math.min(clip.right + x, x + frame.clientWidth), bottom: Math.min(clip.bottom + y, y + frame.clientHeight)};
+  }
+  return {left, top: upper, width: r.width, height: r.height, clip};
+}
+export function sameOriginFrames(doc: Document, depth = 0): Window[] {
+  const result: Window[] = []; if (depth > 4) return result;
+  for (const frame of doc.querySelectorAll('iframe,frame')) {try {const inner = (frame as HTMLIFrameElement).contentDocument; if (inner?.defaultView) result.push(inner.defaultView, ...sameOriginFrames(inner, depth + 1));} catch { /* cross-origin */ }}
+  return result;
+}
 export function buildAnchor(el: Element, details: {quote?: string; x: number; y: number}): Anchor {
   return {kind: 'element', selector: selectorFor(el), label: labelFor(el), tag: el.tagName.toLowerCase(),
     stableKey: stableKey(el) || undefined, context: contextFor(el), quote: (details.quote || '').slice(0, 300),
@@ -49,8 +93,10 @@ export function buildAnchor(el: Element, details: {quote?: string; x: number; y:
 }
 const visible = (el: Element) => {const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && !el.closest('[hidden],[inert]');};
 const excluded = (el: Element) => !!el.closest('[data-huddle-root],[data-feedback-ui]');
-export function resolveAnchor(anchor: Anchor, doc: Document = document): ResolvedAnchor {
-  if (anchor.kind === 'page') return {element: doc.body, state: 'ok'};
+export function resolveAnchor(anchor: Anchor, top: Document = document): ResolvedAnchor {
+  if (anchor.kind === 'page') return {element: top.body, state: 'ok'};
+  const doc = scopeFor(anchor, top); if (!doc) return {element: null, state: 'missing'};
+  if (anchor.kind === 'region' && /^(body|html)$/.test(anchor.selector)) {const body = doc.nodeType === 9 ? (doc as Document).body : null; return {element: body, state: body ? 'ok' : 'missing'};}
   let direct: Element | null = null;
   try {const all = doc.querySelectorAll(anchor.selector); if (all.length === 1) direct = all[0];} catch { /* malformed import */ }
   if (direct && (excluded(direct) || (anchor.tag && direct.tagName.toLowerCase() !== anchor.tag))) direct = null;

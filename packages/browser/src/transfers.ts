@@ -7,7 +7,7 @@ type Execution = {previewId:string;digest:string;idempotencyKey:string;id?:strin
 export type TransferHost = {
   adapter:CollaborationAdapter; scope():Scope; parentSignal():AbortSignal; authorized():Promise<boolean>;
   storage():LocalStore | undefined; render():void; error(value:unknown):void; report(value:unknown):void; updated():void;
-  directory(parent:HTMLElement):void; canMapMembers():boolean; members():{id:string;name:string}[];
+  directory(parent:HTMLElement):void; canMapMembers():boolean; attachments?():boolean; members():{id:string;name:string}[];
   environments?:string[]; uploadBytes?:number; downloadBytes?:number; timeoutMs?:number;
 };
 const emptyMapping = ():ImportMapping => ({environmentMap:{},originMap:{},identityMap:{}});
@@ -22,7 +22,7 @@ export function createTransfers(host:TransferHost) {
   let opened = false, busy = false, revision = 0, life = new AbortController(), error = '', message = '';
   let file:File | undefined, upload:{uploadId:string;digest:string} | undefined, preview:ImportPreview | undefined, job:ImportJob | undefined, execution:Execution | undefined;
   let mapping = emptyMapping(), sourceEnvironments:string[] = [], sourceOrigins:string[] = [], authors:Attribution[] = [], environmentPage = 0, originPage = 0, authorPage = 0, rejectedPage = 0, exportPage = 0;
-  let environments:string[] = [], choices:string[] = [], addedEnvironment = '', currentPageOnly = false, page = '', status:''|'open'|'resolved' = '';
+  let environments:string[] = [], choices:string[] = [], addedEnvironment = '', currentPageOnly = false, includeAttachments = false, page = '', status:''|'open'|'resolved' = '';
   const expanded=new Set<string>();
   const urls = new Set<string>(), timers = new Set<ReturnType<typeof setTimeout>>();
   const call = <T>(run:(signal:AbortSignal) => Promise<T>,signal:AbortSignal) => operation(run,signal,host.timeoutMs);
@@ -43,7 +43,7 @@ export function createTransfers(host:TransferHost) {
   }
   async function describe(selected:File,signal:AbortSignal) {
     const data = JSON.parse(await call(() => selected.text(),signal));
-    if(data?.schema !== 'huddle.feedback.v2' || !Array.isArray(data.snapshot?.scope?.environments) || !Array.isArray(data.threads)) throw new CollaborationError('validation','Choose a neutral Huddle JSON export.');
+    if(!['huddle.feedback.v2','huddle.feedback.v3'].includes(data?.schema) || !Array.isArray(data.snapshot?.scope?.environments) || !Array.isArray(data.threads)) throw new CollaborationError('validation','Choose a neutral Huddle JSON export.');
     const envs = data.snapshot.scope.environments.filter(bounded), origins = new Set<string>();
     for(const thread of data.threads) if(typeof thread?.pageUrl === 'string') {const url = new URL(thread.pageUrl); if(['http:','https:'].includes(url.protocol) && !url.username && !url.password) origins.add(url.origin);}
     return {environments:envs as string[],origins:[...origins]};
@@ -71,10 +71,10 @@ export function createTransfers(host:TransferHost) {
   }
   async function exportBlob(format:'json'|'markdown',signal:AbortSignal):Promise<Blob> {
     const selected=[...environments];if(!selected.length||selected.some(value=>!bounded(value)))throw new CollaborationError('validation','Choose the environments to export.');
-    const result=await call(inner=>host.adapter.export({workspace:host.scope().workspace,environments:selected,...(currentPageOnly?{page}:{}),...(status?{status}:{})},format,inner),signal),iterator=result.chunks[Symbol.asyncIterator](),bytes=new ByteCollector(maxDownload,'download');
+    const result=await call(inner=>host.adapter.export({workspace:host.scope().workspace,environments:selected,...(currentPageOnly?{page}:{}),...(includeAttachments&&format==='json'&&host.attachments?.()?{includeAttachments:true}:{}),...(status?{status}:{})},format,inner),signal),iterator=result.chunks[Symbol.asyncIterator](),bytes=new ByteCollector(maxDownload,'download');
     try{while(true){const next=await call(()=>iterator.next(),signal);if(next.done)break;bytes.add(next.value);}}finally{if(iterator.return)void Promise.resolve().then(()=>iterator.return!()).catch(()=>{});}
     const blob=bytes.blob(format==='json'?'application/json':'text/markdown');
-    if(format==='json'){const value=JSON.parse(await call(()=>blob.text(),signal));if(value?.schema!=='huddle.feedback.v2'||value.complete!==true||!['threads','comments','history'].every(kind=>Array.isArray(value[kind])&&value.counts?.[kind]===value[kind].length))throw new CollaborationError('unavailable','The host export is incomplete or inconsistent. No download was created.');}return blob;
+    if(format==='json'){const value=JSON.parse(await call(()=>blob.text(),signal));if(!['huddle.feedback.v2','huddle.feedback.v3'].includes(value?.schema)||value.complete!==true||!['threads','comments','history'].every(kind=>Array.isArray(value[kind])&&value.counts?.[kind]===value[kind].length))throw new CollaborationError('unavailable','The host export is incomplete or inconsistent. No download was created.');}return blob;
   }
   function download(format:'json'|'markdown'){void run(async(signal,stamp)=>{
     const blob=await exportBlob(format,signal);if(stamp!==revision)return;const url=URL.createObjectURL(blob),link=node('a');urls.add(url);link.href=url;link.download='huddle-feedback.'+(format==='json'?'json':'md');link.hidden=true;document.body.append(link);link.click();link.remove();
@@ -116,7 +116,7 @@ export function createTransfers(host:TransferHost) {
       const filters=advanced('Choose what to include'),envs=node('fieldset');envs.disabled=busy;envs.append(node('legend','Export environments'));
       paged(envs,choices,exportPage,value=>{exportPage=value;},(value,index)=>{const label=node('label'),check=node('input');check.type='checkbox';check.id='huddle-export-environment-'+index;check.checked=environments.includes(value);check.addEventListener('change',()=>{environments=check.checked?[...new Set([...environments,value])]:environments.filter(item=>item!==value);});label.append(check,document.createTextNode(value));envs.append(label);},'export environments');
       const add=advanced('Add another environment');add.append(input('Add an environment',addedEnvironment,value=>{addedEnvironment=value;},'huddle-add-environment'),button('Add environment',()=>{if(!bounded(addedEnvironment)){error='Enter an environment ID of at most 512 characters.';host.render();return;}choices=[...new Set([...choices,addedEnvironment])];environments=[...new Set([...environments,addedEnvironment])];addedEnvironment='';host.render();}));envs.append(add);filters.append(envs);
-      const narrow=node('label'),check=node('input');check.type='checkbox';check.checked=currentPageOnly;check.disabled=busy;check.addEventListener('change',()=>{currentPageOnly=check.checked;});narrow.append(check,document.createTextNode('Current page only'));filters.append(narrow);
+      const narrow=node('label'),check=node('input');check.type='checkbox';check.checked=currentPageOnly;check.disabled=busy;check.addEventListener('change',()=>{currentPageOnly=check.checked;});narrow.append(check,document.createTextNode('Current page only'));filters.append(narrow);if(exportFormat==='json'&&host.attachments?.()){const shots=node('label'),embed=node('input');embed.type='checkbox';embed.checked=includeAttachments;embed.disabled=busy;embed.addEventListener('change',()=>{includeAttachments=embed.checked;});shots.append(embed,document.createTextNode('Include screenshot files'));filters.append(shots);} // otherwise exports carry references only
       const statuses=node('label','Thread status'),select=node('select');select.id='huddle-export-status';select.setAttribute('aria-label','Thread status');statuses.htmlFor=select.id;for(const [value,text] of [['','Open and resolved'],['open','Open'],['resolved','Resolved']])select.append(new Option(text,value));select.value=status;select.disabled=busy;select.addEventListener('change',()=>{status=select.value as typeof status;});statuses.append(select);filters.append(statuses);panel.append(filters,primary(exportFormat==='json'?'Download JSON':'Download Markdown',()=>download(exportFormat),'download',busy||!environments.length),primary('Copy Markdown',copyMarkdown,'copy',busy||!environments.length));if(copyText){const label=node('label','Markdown to copy'),text=node('textarea');text.id='huddle-copy-markdown';text.readOnly=true;text.value=copyText;label.htmlFor=text.id;label.append(text);panel.append(label,button('Select text',()=>{text.focus();text.select();},false));}
     }else{
       const steps=node('ol');steps.className='import-steps';steps.setAttribute('aria-label','Import steps');for(const [index,title] of ['Choose file','Review','Import'].entries()){const step=node('li',title),current=execution?2:upload?1:0;if(index===current)step.setAttribute('aria-current','step');steps.append(step);}panel.append(steps);

@@ -8,9 +8,11 @@ import { createValidation, identitySchema, listSchema, detailSchema, scopeSchema
 import { abortable } from './cancellation';
 import { exportFeedback } from './export';
 import { FeedbackImports, type TransferOptions } from './import';
+import { Attachments, type UploadInput } from './attachments';
 export type { TransferOptions } from './import';
 export type { ActivityOptions } from './activity';
 export type StoreOptions = TransferOptions & ActivityOptions;
+export type { AttachmentOptions } from './attachments';
 export type { Backend, Collection, TemporaryCollection, RemovableCollection, RecordValue, Scan, Transaction } from './backend';
 export { COMMENT_COLORS, CollaborationError, isCollaborationError } from '../collaboration';
 export type { CommentColor, Identity, Scope, Capabilities } from '../collaboration';
@@ -50,6 +52,7 @@ const formatOf = (format?: CommentFormat): { format?: CommentFormat } => format 
 const threadRow = (thread: Thread): RecordValue<Thread> => ({ ...thread, time: new Date(thread.updatedAt).toISOString(), data: thread });
 export class ReviewStore {
     private transfers: FeedbackImports;
+    readonly attachments: Attachments;
     private readonly validation;
     private readonly activity: ActivityOptions;
     constructor(readonly backend: Backend, private authorize: Authorize, private members: Directory | undefined, options: StoreOptions = {}, private runtime: Runtime) {
@@ -57,7 +60,8 @@ export class ReviewStore {
         if ((options.onActivity !== undefined && typeof options.onActivity !== 'function') || (options.onActivityError !== undefined && typeof options.onActivityError !== 'function'))
             throw new Error('onActivity and onActivityError must be functions.');
         this.activity = { onActivity: options.onActivity, onActivityError: options.onActivityError };
-        this.transfers = new FeedbackImports(backend, (scope, signal) => this.access(scope, signal), members ? (scope, ids, signal) => members.lookup(scope, ids, signal) : undefined, (tx, scope, id) => this.event(tx, scope, id, 'imported'), options, runtime);
+        this.attachments = new Attachments(backend, runtime, options.attachments);
+        this.transfers = new FeedbackImports(backend, (scope, signal) => this.access(scope, signal), members ? (scope, ids, signal) => members.lookup(scope, ids, signal) : undefined, (tx, scope, id) => this.event(tx, scope, id, 'imported'), options, runtime, this.attachments);
     }
     async access(scope: Scope, signal: AbortSignal): Promise<Access> {
         signal.throwIfAborted();
@@ -81,7 +85,11 @@ export class ReviewStore {
             validate(identitySchema, item);
         return found;
     }
-    async export(scope: ExportScope, format: 'json' | 'markdown', signal: AbortSignal) { return exportFeedback(this.backend, (selected, inner) => this.access(selected, inner), scope, format, signal, this.transfers.timeoutMs, this.runtime); }
+    async export(scope: ExportScope, format: 'json' | 'markdown', signal: AbortSignal) { return exportFeedback(this.backend, (selected, inner) => this.access(selected, inner), scope, format, signal, this.transfers.timeoutMs, this.runtime, { attachments: this.attachments, maxBytes: this.transfers.limits.maxBytes }); }
+    private async attaching(scope: Scope, signal: AbortSignal) { const access = await this.access(scope, signal); if (!access.capabilities.attachments) throw new CollaborationError('validation', 'Attachments are not supported by this host.'); return access; }
+    async uploadAttachment(scope: Scope, input: UploadInput, signal: AbortSignal) { const access = await this.attaching(scope, signal); return this.attachments.upload(scope, access.actor, input, signal); }
+    async attachment(scope: Scope, id: string, signal: AbortSignal) { const access = await this.attaching(scope, signal); return this.attachments.download(scope, access.actor, id, signal); }
+    async cleanupAttachments(scope: Scope, signal: AbortSignal, limit?: number) { await this.access(scope, signal); return this.attachments.cleanup(scope, signal, limit); }
     async stageImport(scope: Scope, chunks: AsyncIterable<Uint8Array>, signal: AbortSignal) { return this.transfers.stage(scope, chunks, signal); }
     async previewImport(scope: Scope, input: {
         uploadId: string;
@@ -191,13 +199,15 @@ export class ReviewStore {
         await announce(this.activity, events);
         return detail;
     }
-    private validateContent(body: string, mentions: string[], access: Access, format?: CommentFormat) {
+    private validateContent(body: string, mentions: string[], access: Access, format?: CommentFormat, attachmentIds: string[] = []) {
         if (!body.trim())
             throw new CollaborationError('validation', 'Add a nonempty feedback comment.');
         if (format === 'markdown-lite' && !access.capabilities.richText)
             throw new CollaborationError('validation', 'Rich text is not supported by this host.');
         if (mentions.length && !access.capabilities.mentions)
             throw new CollaborationError('validation', 'Mentions are not supported by this host.');
+        if (attachmentIds.length && !access.capabilities.attachments)
+            throw new CollaborationError('validation', 'Attachments are not supported by this host.');
     }
     async create(scope: Scope, input: Create, signal: AbortSignal): Promise<Detail> {
         const access = await this.access(scope, signal), parsed = validate(httpSchemas.Create, input), mentions = parsed.mentions ?? [];
@@ -208,13 +218,13 @@ export class ReviewStore {
         }
         if (parsed.color !== undefined && !access.capabilities.commentColors)
             throw new CollaborationError('validation', 'Comment colors are not supported by this host.');
-        this.validateContent(parsed.body, mentions, access, parsed.format);
+        this.validateContent(parsed.body, mentions, access, parsed.format, parsed.attachmentIds);
         const identities = await this.identities(access, mentions, signal);
         const url = new URL(parsed.pageUrl);
         if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
             throw new CollaborationError('validation', 'Choose a safe HTTP(S) page URL.');
         return this.mutate(access, 'create', parsed.idempotencyKey, parsed, signal, async (tx, emit) => {
-            const now = timestamp(), id = this.runtime.uuid(), comment: Comment = { id: this.runtime.uuid(), threadId: id, author: access.actor, body: parsed.body, ...(parsed.color ? { color: parsed.color } : {}), ...formatOf(parsed.format), mentions: identities, createdAt: now };
+            const now = timestamp(), id = this.runtime.uuid(), attachments = await this.attachments.claim(tx, scope, access.actor, id, parsed.attachmentIds ?? []), comment: Comment = { id: this.runtime.uuid(), threadId: id, author: access.actor, body: parsed.body, ...(parsed.color ? { color: parsed.color } : {}), ...formatOf(parsed.format), mentions: identities, createdAt: now, ...(attachments.length ? { attachments } : {}) };
             const thread: Thread = { ...scope, id, page: parsed.page, pageUrl: url.href, release: parsed.release, viewContext: parsed.viewContext, anchor: parsed.anchor, ...(parsed.color ? { color: parsed.color } : {}), status: 'open', assignee: null, createdBy: access.actor, createdAt: now, updatedAt: now, version: 1, commentCount: 1, latestComment: comment };
             await tx.put('threads', threadRow(thread), true);
             await tx.put('comments', { ...scope, id: comment.id, time: now, threadId: id, data: comment }, true);
@@ -230,10 +240,10 @@ export class ReviewStore {
         validate(z.string().check(z.minLength(1)).check(z.maxLength(512)), id);
         if (parsed.color !== undefined && !access.capabilities.commentColors)
             throw new CollaborationError('validation', 'Comment colors are not supported by this host.');
-        this.validateContent(parsed.body, mentions, access, parsed.format);
+        this.validateContent(parsed.body, mentions, access, parsed.format, parsed.attachmentIds);
         const identities = await this.identities(access, mentions, signal);
         return this.mutate(access, `reply:${id}`, parsed.idempotencyKey, parsed, signal, async (tx, emit) => {
-            const row = await this.getThread(tx, scope, id), now = timestamp(), comment: Comment = { id: this.runtime.uuid(), threadId: id, author: access.actor, body: parsed.body, ...(parsed.color ? { color: parsed.color } : {}), ...formatOf(parsed.format), mentions: identities, createdAt: now };
+            const row = await this.getThread(tx, scope, id), now = timestamp(), attachments = await this.attachments.claim(tx, scope, access.actor, id, parsed.attachmentIds ?? []), comment: Comment = { id: this.runtime.uuid(), threadId: id, author: access.actor, body: parsed.body, ...(parsed.color ? { color: parsed.color } : {}), ...formatOf(parsed.format), mentions: identities, createdAt: now, ...(attachments.length ? { attachments } : {}) };
             const previous = row.data.latestComment, latest = !previous || Date.parse(now) > Date.parse(previous.createdAt) || (Date.parse(now) === Date.parse(previous.createdAt) && comment.id > previous.id) ? comment : previous;
             const thread = { ...row.data, version: row.data.version + 1, updatedAt: Date.parse(row.data.updatedAt) > Date.parse(now) ? row.data.updatedAt : now, commentCount: row.data.commentCount + 1, latestComment: latest };
             await tx.put('comments', { ...scope, id: comment.id, time: now, threadId: id, data: comment }, true);

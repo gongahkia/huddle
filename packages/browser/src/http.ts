@@ -17,8 +17,8 @@ export function createHttpAdapter(options: HttpOptions = {}): CollaborationAdapt
     for (const [key,value] of Object.entries({...scope,...query})) if (value !== undefined) params.set(key,String(value));
     return base + path + (params.size ? `?${params}` : '');
   }
-  async function response(path: string,method: string,signal: AbortSignal,body?: unknown) {
-    const headers = new Headers(await options.headers?.(method,path,signal)); if (body !== undefined && !headers.has('Content-Type')) headers.set('Content-Type','application/json');
+  async function response(path: string,method: string,signal: AbortSignal,body?: unknown,extra?: Record<string,string>) {
+    const headers = new Headers(await options.headers?.(method,path,signal)); for (const [name,value] of Object.entries(extra || {})) headers.set(name,value); if (body !== undefined && !headers.has('Content-Type')) headers.set('Content-Type','application/json');
     signal.throwIfAborted();
     try {
       const result = await (options.fetch || globalThis.fetch)(path,{method,credentials: 'same-origin',signal,headers,body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body)});
@@ -79,5 +79,18 @@ export function createHttpAdapter(options: HttpOptions = {}): CollaborationAdapt
     deleteComment: (scope,id,commentId,input,signal) => request(url(`/threads/${encode(id)}/comments/${encode(commentId)}/delete`,scope),'POST',signal,input),
     react: (scope,id,commentId,input,signal) => request(url(`/threads/${encode(id)}/comments/${encode(commentId)}/reactions`,scope),'POST',signal,input),
     search: (scope,query,signal) => request(url('/search',scope,query),'GET',signal),
+    async uploadAttachment(scope,{chunks,...meta},signal) {
+      return operation(async inner => {
+        const bytes = new ByteCollector(maxUpload,'upload'); for await (const part of chunks) {inner.throwIfAborted(); bytes.add(part);}
+        const path = url('/attachments',scope); return operation(async call => {const result = await response(path,'POST',call,bytes.blob(meta.contentType),{'Content-Type': meta.contentType,'X-Huddle-Attachment': JSON.stringify({width: meta.width,height: meta.height,...(meta.capture ? {capture: meta.capture} : {})})}); return result.json();},inner,timeout);
+      },signal,timeout);
+    },
+    async attachment(scope,id,signal) {
+      return operation(async inner => {
+        const result = await response(url(`/attachments/${encode(id)}`,scope),'GET',inner), type = result.headers.get('Content-Type') || '';
+        if (!/^image\/(png|jpeg|webp)$/.test(type)) {void result.body?.cancel().catch(() => {}); throw new CollaborationError('unavailable','The host returned an invalid attachment.');}
+        const bytes = new Uint8Array(await result.arrayBuffer()); return {filename: 'attachment',contentType: type,chunks: (async function*() {yield bytes;})()};
+      },signal,timeout);
+    },
   };
 }

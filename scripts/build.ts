@@ -8,8 +8,10 @@ import {svelte} from '@sveltejs/vite-plugin-svelte';
 import solid from 'vite-plugin-solid';
 await rm('dist',{recursive:true,force:true}); await mkdir('dist/public',{recursive: true}); await rm('packages/browser/dist',{recursive: true,force: true}); await mkdir('packages/browser/dist',{recursive: true});
 await build({entryPoints: ['packages/browser/src/embed.ts'],bundle: true,format: 'iife',globalName: 'Huddle',minify: true,target: 'es2022',outfile: 'dist/public/embed.js'});
-await build({entryPoints:['packages/browser/src/local-embed.ts'],bundle:true,format:'iife',globalName:'HuddleLocal',minify:true,target:'es2022',outfile:'dist/public/local-embed.js'});
-await cp('dist/public/embed.js','packages/browser/dist/embed.js');await cp('dist/public/local-embed.js','packages/browser/dist/local-embed.js');
+const separateCapture = {name:'separate-capture',setup(build: import('esbuild').PluginBuild) {build.onResolve({filter:/^\.\/capture$/},() => ({path:resolve('packages/browser/src/capture-script.ts')}));}}; // local-embed.js loads capture from huddle-capture.js on demand
+await build({entryPoints:['packages/browser/src/local-embed.ts'],bundle:true,format:'iife',globalName:'HuddleLocal',minify:true,target:'es2022',outfile:'dist/public/local-embed.js',plugins:[separateCapture]});
+await build({entryPoints:['packages/browser/src/capture.ts'],bundle:true,format:'esm',minify:true,target:'es2022',outfile:'dist/public/huddle-capture.js'});
+await cp('dist/public/embed.js','packages/browser/dist/embed.js');await cp('dist/public/local-embed.js','packages/browser/dist/local-embed.js');await cp('dist/public/huddle-capture.js','packages/browser/dist/huddle-capture.js');
 const helpers = ['react','preact','vue','svelte','solid','angular','astro'];
 const entries = {huddle: 'packages/browser/src/index.ts',http: 'packages/browser/src/http.ts',local:'packages/browser/src/local.ts',...Object.fromEntries(helpers.map(name => [name,`packages/browser/src/adapters/${name}.ts`]))};
 const frameworkPeers = Object.keys(JSON.parse(await readFile('packages/browser/package.json','utf8')).peerDependencies);
@@ -26,7 +28,7 @@ for (const [name,entry] of Object.entries(entries)) {
 await cp('examples/local','dist/examples/local',{recursive:true});
 await cp('examples/html','dist/examples/html',{recursive: true}); await mkdir('dist/examples/html/vendor',{recursive:true});
 await mkdir('dist/examples/testing/playground',{recursive:true});
-for(const file of ['index.html','app.html','playground.css']) await cp('examples/testing/playground/'+file,'dist/examples/testing/playground/'+file);
+for(const file of ['index.html','app.html','frame.html','playground.css']) await cp('examples/testing/playground/'+file,'dist/examples/testing/playground/'+file);
 await build({entryPoints:['examples/testing/playground/index.ts','examples/testing/playground/app.ts'],bundle:true,format:'esm',target:'es2022',outdir:'dist/examples/testing/playground'});
 await cp('node_modules/jquery/dist/jquery.min.js','dist/examples/html/vendor/jquery.min.js'); await cp('node_modules/htmx.org/dist/htmx.min.js','dist/examples/html/vendor/htmx.min.js');
 await cp('examples/style.css','dist/examples/style.css'); await cp('dist/public/huddle.js','dist/examples/huddle.js');
@@ -48,7 +50,7 @@ for (const [name,entry] of Object.entries(hostEntries)) {
 }
 await mkdir('packages/host/dist/docs/schema',{recursive:true});
 await mkdir('packages/host/dist/docs/decisions',{recursive:true});
-for (const document of ['host-http.md','storage-options.md','host-transfers.md','server-matrix.md','collaboration-contract.md','frontend-progress.md','acceptance-current.md','migration-v0.2.md','browser-workflows.md','local-review.md','modes-release.md','ui-playground.md','decisions/0001-huddle-ui-dogfooding.md','decisions/0002-local-and-team-modes.md','decisions/0003-review-contract-v3.md','implementation-plan.adoc']) await cp('docs/'+document,'packages/host/dist/docs/'+document);
+for (const document of ['host-http.md','storage-options.md','host-transfers.md','server-matrix.md','collaboration-contract.md','frontend-progress.md','acceptance-current.md','migration-v0.2.md','browser-workflows.md','local-review.md','attachments.md','modes-release.md','ui-playground.md','decisions/0001-huddle-ui-dogfooding.md','decisions/0002-local-and-team-modes.md','decisions/0003-review-contract-v3.md','implementation-plan.adoc']) await cp('docs/'+document,'packages/host/dist/docs/'+document);
 await writeFile('packages/host/dist/docs/host-http.md',(await readFile('docs/host-http.md','utf8')).replace('../packages/host/README.md','../../README.md'));
 for (const schema of ['huddle.feedback.v3.schema.json','huddle.feedback.v2.schema.json','huddle.http.v2.openapi.json']) await cp('docs/schema/'+schema,'packages/host/dist/docs/schema/'+schema);
 await cp('packages/host/dist/docs','packages/browser/dist/docs',{recursive:true});

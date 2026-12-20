@@ -6,6 +6,8 @@ The normative TypeScript interface is `packages/shared/src/collaboration.ts`. Pu
 
 ## HTTP binding
 
+Optional attachment routes (`POST /attachments`, `GET /attachments/{id}`) are described in [attachments.md](attachments.md) and the OpenAPI document.
+
 The optional browser HTTP helper defaults to same-origin `/api/huddle/v2`, configurable by the host. It sends host session cookies, never Huddle bearer credentials. The host supplies its existing CSRF integration; every mutation must pass it, including staging and exports that create jobs. Cross-origin deployments require an explicit host policy. Database drivers and HTTP handlers stay outside the browser package.
 
 All requests carry the requested `workspace` and `environment` as query parameters, except export, which carries its scope in the JSON body. Query values are percent-encoded. They request scope; they do not establish access. Host authorization checks identity, workspace and environment on **every** operation, including job progress and download. Unknown body/query properties are rejected. Responses containing private data use `Cache-Control: private, no-store`.

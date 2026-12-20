@@ -6,8 +6,9 @@ import type {Backend,RecordValue,Transaction} from './backend';
 import {abortable} from './cancellation';
 import {createImportPlanner,type Receipt} from './import-plan';
 import {createValidation,identitySchema,validate} from './validation';
+import type {AttachmentOptions,Attachments} from './attachments';
 
-export type TransferOptions = {limits?:Partial<ImportLimits>; batchSize?:number; ttlMs?:number; timeoutMs?:number};
+export type TransferOptions = {limits?:Partial<ImportLimits>; batchSize?:number; ttlMs?:number; timeoutMs?:number; attachments?:AttachmentOptions};
 type Access = (scope:Scope,signal:AbortSignal) => Promise<{actor:Identity}>;
 type Lookup = (scope:Scope,ids:string[],signal:AbortSignal) => Promise<Identity[]>;
 type Upload = {digest:string; chunks:number; bytes:number};
@@ -19,7 +20,7 @@ const unavailable = () => new CollaborationError('not_found','This import stagin
 export class FeedbackImports {
   private readonly validation;private readonly planner;
   readonly limits:ImportLimits; readonly batchSize:number; readonly ttlMs:number; readonly timeoutMs:number;
-  constructor(private backend:Backend,private access:Access,private lookup:Lookup | undefined,private event:(tx:Transaction,scope:Scope,id:string) => Promise<void>,options:TransferOptions = {},private runtime:Runtime) {
+  constructor(private backend:Backend,private access:Access,private lookup:Lookup | undefined,private event:(tx:Transaction,scope:Scope,id:string) => Promise<void>,options:TransferOptions = {},private runtime:Runtime,private attachments?:Attachments) {
     this.validation=createValidation(runtime);this.planner=createImportPlanner(runtime);
     this.limits = {...defaultImportLimits,...options.limits}; this.batchSize = options.batchSize ?? 100; this.ttlMs = options.ttlMs ?? 86400000; this.timeoutMs = options.timeoutMs ?? 120000;
     for(const value of [...Object.values(this.limits),this.batchSize,this.ttlMs,this.timeoutMs]) if(!Number.isSafeInteger(value) || value < 1) throw new Error('Transfer limits must be positive safe integers.');
@@ -60,8 +61,11 @@ export class FeedbackImports {
   }
   private fileDigest(bytes:Uint8Array):string {const hash=this.runtime.hash();hash.update(bytes);return hash.digest('hex');}
   private parse(bytes:Uint8Array): FeedbackSnapshot {
-    try {return parseFeedbackSnapshot(new TextDecoder('utf-8',{fatal:true}).decode(bytes),this.limits);}
-    catch {throw new CollaborationError('validation','Import is not a complete, valid huddle.feedback.v2 snapshot within the configured limits.');}
+    let data:FeedbackSnapshot;
+    try {data = parseFeedbackSnapshot(new TextDecoder('utf-8',{fatal:true}).decode(bytes),this.limits);}
+    catch {throw new CollaborationError('validation','Import is not a complete, valid huddle.feedback.v2 or v3 snapshot within the configured limits.');}
+    for(const item of data.attachments ?? []) if(item.data !== undefined) {if(!this.attachments) throw new CollaborationError('validation','This host cannot restore attachments.'); this.attachments.verify(decodeBytes(item.data),item);}
+    return data;
   }
   private async file(scope:Scope,uploadId:string,fileDigest:string,actor:Identity,signal:AbortSignal): Promise<FeedbackSnapshot> {
     return this.backend.snapshot(signal,async tx => {
@@ -131,6 +135,11 @@ export class FeedbackImports {
             const existing = await tx.get(record.collection,selected,record.row.id), receipt = await tx.get<Receipt>('provenance',selected,record.receipt);
             const published = parent ? await tx.get('threads',selected,parent.row.id) : undefined;
             if(!existing && published) {part.rejected.push({recordId:record.source.id,reason:'Import cannot append missing source records to a published destination thread.'}); changed = true; break;}
+            if(!existing && record.collection === 'comments' && this.attachments) for(const ref of (record.row.data as {attachments?:{id:string}[]}).attachments ?? []) {
+              const item = data.attachments?.find(value => value.id === ref.id); if(!item) continue; const {data:encoded,...stored} = item, reason = await this.attachments.restore(tx,selected,record.row.threadId!,stored,encoded,signal);
+              if(reason) {part.rejected.push({recordId:record.source.id,reason}); changed = true; break;}
+            }
+            if(part.rejected.length) break;
             if(!existing) {
               const staging = record.collection === 'threads' ? {} : {status:'importing',actorId:actor.id,expiresAt:job.expiresAt};
               await tx.put(record.collection,{...record.row,...staging},true);

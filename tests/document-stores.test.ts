@@ -13,7 +13,9 @@ import type {Backend} from '../packages/host/src/backend';
 import {storageConformance} from './conformance/storage';
 import {exportConformance} from './conformance/exports';
 import {importConformance} from './conformance/imports';
+import {attachmentConformance} from './conformance/attachments';
 import {fakeGitHub,fakeS3} from './fixtures/object-stores';
+import {png} from './fixtures/images';
 
 const secret = () => randomBytes(32).toString('hex');
 const s3 = (fake = fakeS3(),key = 'huddle/feedback.json') => ({endpoint: 'http://127.0.0.1:9000',region: 'us-east-1',bucket: 'disposable-huddle',key,accessKeyId: 'test',secretAccessKey: 'test-secret',fetch: fake.fetch});
@@ -27,13 +29,26 @@ const fixtures: [string,() => Promise<{backend: Backend; cleanup(): Promise<void
   ['GitHub git-data (simulated)',async () => {const options = {...github(),cursorSecret: secret()}; await installGitHub(options); const backend = await GitHubBackend.open(options); return {backend,cleanup: () => backend.close()};}],
   ['Git remote (real git, bare repository)',async () => {const repo = await bareRepo(), options = {remote: repo.remote,cacheDir: join(repo.directory,'cache.git'),cursorSecret: secret()}; await installGitRemote(options); const backend = await GitRemoteBackend.open(options); return {backend,async cleanup() {await backend.close(); await repo.cleanup();}};}],
 ];
-for (const [name,fixture] of fixtures) {storageConformance(name,fixture); exportConformance(name,fixture); importConformance(name,fixture);}
+for (const [name,fixture] of fixtures) {storageConformance(name,fixture); exportConformance(name,fixture); importConformance(name,fixture); attachmentConformance(name,fixture);}
 
 const auth = async () => ({actor: {id: 'host:alex',name: 'Alex'},capabilities: {mentions: false,assignment: false,directory: false}});
 const scope = {workspace: 'team',environment: 'preview'}, signal = () => new AbortController().signal;
 const input = () => ({idempotencyKey: crypto.randomUUID(),page: '/',pageUrl: 'https://example.test/',anchor: {kind: 'page' as const,selector: 'body',label: 'Page',quote: '',x: 0,y: 0},body: 'Stored'});
 
 describe('document stores',() => {
+  it('keeps attachment bytes out of the feedback document as immutable content-addressed objects',async () => {
+    const fake = fakeS3(), options = {...s3(fake),cursorSecret: secret()}; await installS3(options); const backend = await S3Backend.open(options), image = png(32,32);
+    try {
+      const store = new ReviewStore(backend,async () => ({actor: {id: 'host:alex',name: 'Alex'},capabilities: {mentions: false,assignment: false,directory: false,attachments: true}}));
+      const ref = await store.uploadAttachment(scope,{contentType: 'image/png',width: 32,height: 32,chunks: (async function*() {yield image;})()},signal());
+      await store.create(scope,{...input(),attachmentIds: [ref.id]},signal());
+      const objects = [...fake.objects.keys()], blob = objects.find(key => key.endsWith(`/huddle/blobs/sha256/${ref.digest}`)); expect(blob).toBeDefined(); expect(fake.objects.get(blob!)!.body).toEqual(image);
+      const document = new TextDecoder().decode(fake.objects.get(objects.find(key => key.endsWith('/huddle/feedback.json'))!)!.body); expect(document).toContain(ref.digest); expect(document).not.toContain(Buffer.from(image).toString('base64').slice(0,40));
+      const etag = fake.objects.get(blob!)!.etag; await store.uploadAttachment(scope,{contentType: 'image/png',width: 32,height: 32,chunks: (async function*() {yield image;})()},signal()); expect(fake.objects.get(blob!)!.etag).toBe(etag); // never rewritten
+      const plain = await DocumentBackend.openTransport({...s3Transport(s3(fake)),blobs: undefined},{cursorSecret: secret()}), bare = new ReviewStore(plain,async () => ({actor: {id: 'host:alex',name: 'Alex'},capabilities: {mentions: false,assignment: false,directory: false,attachments: true}}));
+      await expect(bare.uploadAttachment(scope,{contentType: 'image/png',width: 32,height: 32,chunks: (async function*() {yield image;})()},signal())).rejects.toMatchObject({code: 'unavailable'}); await plain.close();
+    } finally {await backend.close();}
+  });
   it('signs S3 requests with the published AWS SigV4 GET Object example',() => {
     const headers = signV4({method: 'GET',url: new URL('https://examplebucket.s3.amazonaws.com/test.txt'),headers: {range: 'bytes=0-9'},body: new Uint8Array(),region: 'us-east-1',accessKeyId: 'AKIAIOSFODNN7EXAMPLE',secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',now: new Date('2013-05-24T00:00:00Z')});
     expect(headers.authorization).toBe('AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;range;x-amz-content-sha256;x-amz-date, Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41');
