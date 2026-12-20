@@ -2,12 +2,14 @@ import express,{type Express} from 'express';
 import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
-import {ReviewStore,createAnonymousIdentity,CollaborationError,type Backend,type Identity,type Scope} from '../../../packages/host/src/store';
+import {ReviewStore,createAnonymousIdentity,CollaborationError,type Backend,type Capabilities,type Identity,type Scope} from '../../../packages/host/src/store';
+import type {ActivityEvent} from '../../../packages/shared/src/collaboration';
 import {createExpressMiddleware} from '../../../packages/host/src/express';
 
 // this fictional host shares only the browser fixture's explicitly disposable backend.
 export async function addPlayground(app:Express,backend:Backend,origin:string) {
-  const csrf = randomUUID(), full = {directory:true,mentions:true,assignment:true,commentColors:true}, basic = {directory:false,mentions:false,assignment:false,commentColors:true};
+  const csrf = randomUUID(), full = {directory:true,mentions:true,assignment:true,commentColors:true,editing:true,reactions:true,richText:true,search:true} as Capabilities, basic: Capabilities = {directory:false,mentions:false,assignment:false,commentColors:true};
+  const activity: (ActivityEvent & {at:string})[] = [], onActivity = (event:ActivityEvent) => {activity.unshift({...event,at:new Date().toISOString()}); activity.length = Math.min(activity.length,30);}; // fictional notification sink for the onActivity hook
   const actors = {alex:{id:'playground:alex',name:'Alex Rivera'},morgan:{id:'playground:morgan',name:'Morgan Chen'},guest:{id:'playground:guest',name:'Guest'}};
   const members:Identity[] = [actors.alex,actors.morgan,...Array.from({length:62},(_,n) => ({id:`playground:member:${n}`,name:`Sample teammate ${n+1}`}))];
   type Fault = 'normal'|'slow'|'unavailable'|'writes'|'expired';
@@ -28,11 +30,19 @@ export async function addPlayground(app:Express,backend:Backend,origin:string) {
     await add('changing-target','Delivery notes','Try renaming, hiding or removing this heading using the example controls. Locate and reattach must stay useful.');
     await add('dialog-target','Notification preferences','This pin belongs inside a native dialog. Open Preferences to inspect it.');
     await add('settings-target','Workspace defaults','A discussion on the Settings page.',{page:'/playground/app/settings',pageUrl:origin+'/playground/app/settings'});
+    // ADR 0003 part A samples: markdown-lite, reactions, an edited and a deleted comment
+    if(workspace==='playground') {const rich = await add('activity-panel','Scrollable activity','**Spacing** in the activity list feels *tight* on narrow screens:\n\n- rows touch the divider\n- timestamps wrap\n\nCompare with `gap: 12px` and the [WCAG target size note](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html).',{format:'markdown-lite'});
+    await peer.react(scope,rich.thread.id,rich.comments.items[0].id,{idempotencyKey:`${workspace}:react:1`,emoji:'👍',on:true},signal); await seed.react(scope,rich.thread.id,rich.comments.items[0].id,{idempotencyKey:`${workspace}:react:2`,emoji:'👀',on:true},signal);
+    const removed = await peer.reply(scope,rich.thread.id,{idempotencyKey:`${workspace}:removed`,body:'Posted in the wrong thread.'},signal);
+    await peer.deleteComment(scope,rich.thread.id,removed.comments.items.find(item => item.body==='Posted in the wrong thread.')!.id,{idempotencyKey:`${workspace}:delete`},signal);
+    const edited = await peer.reply(scope,rich.thread.id,{idempotencyKey:`${workspace}:edited`,body:'Agreed, 8px is to small.'},signal), editedId = edited.comments.items.find(item => item.body==='Agreed, 8px is to small.')!.id;
+    await peer.editComment(scope,rich.thread.id,editedId,{idempotencyKey:`${workspace}:edit`,body:'Agreed — 8px is too small. Try 12px.'},signal);}
     if(workspace==='playground-busy') for(let n=0;n<65;n++) await add('shared-target','Launch checklist',`Busy workspace note ${n+1}: thread paging and dense shared anchors.`,{idempotencyKey:`${workspace}:busy:${n}`});
   }
   function session(request:Request):Session {const record = sessions.get(request.headers.get('X-Playground-Session') || ''); if(!record) throw new CollaborationError('unauthenticated','Choose a playground reviewer.');return record;}
   function protect(request:{get(name:string):string|undefined}) {return request.get('Origin')===origin && request.get('X-Playground-CSRF')===csrf;}
   app.get('/playground/config',(_request,response) => response.json({csrf,disposable:true}));
+  app.get('/playground/activity',(request,response) => {if(request.get('X-Playground-CSRF')!==csrf) {response.sendStatus(403);return;} response.json({items:activity.map(event => ({kind:event.kind,workspace:event.scope.workspace,actor:event.actor.name,recipients:event.recipients.map(item => item.name),at:event.at}))});});
   app.post('/playground/session',express.json({limit:'4kb'}),(request,response) => {
     if(!protect(request)) {response.sendStatus(403);return;}
     const {reviewer,scenario,capabilities} = request.body || {};
@@ -54,7 +64,7 @@ export async function addPlayground(app:Express,backend:Backend,origin:string) {
     if(record.fault==='slow') await new Promise<void>((done,reject) => {const abort=()=>{clearTimeout(timer);reject(requestSignal.reason);},timer=setTimeout(()=>{requestSignal.removeEventListener('abort',abort);done();},1200);if(requestSignal.aborted) abort();else requestSignal.addEventListener('abort',abort,{once:true});});
     if(record.fault==='unavailable') throw new CollaborationError('unavailable','Playground: the sample service is unavailable. Switch Service back to Normal.');
     if(record.fault==='expired') throw new CollaborationError('unauthenticated','Playground: this review session has expired. Switch Service back to Normal and check access again.');
-    return new ReviewStore(backend,async scope => {if(record.guest) throw new CollaborationError('forbidden','Playground: guests can browse the example but cannot review.');if(scope.workspace!==record.workspace||scope.environment!=='preview') throw new CollaborationError('forbidden','This playground scope is unavailable.');return {actor:record.actor,capabilities:record.capabilities};},directory);
+    return new ReviewStore(backend,async scope => {if(record.guest) throw new CollaborationError('forbidden','Playground: guests can browse the example but cannot review.');if(scope.workspace!==record.workspace||scope.environment!=='preview') throw new CollaborationError('forbidden','This playground scope is unavailable.');return {actor:record.actor,capabilities:record.capabilities};},directory,{onActivity});
   },async verifyMutation(request) {const record=session(request);if(request.headers.get('Origin')!==origin||request.headers.get('X-Playground-CSRF')!==csrf) throw new CollaborationError('forbidden','Playground mutation protection failed.');if(record.fault==='writes' && new URL(request.url).pathname!=='/api/playground/v2/exports') throw new CollaborationError('unavailable','Playground: this write failed. Your draft is kept. Switch Service back to Normal to retry.');}}));
   const root = resolve('dist/examples/testing/playground');
   const html = (file:string) => async (_request:express.Request,response:express.Response) => {

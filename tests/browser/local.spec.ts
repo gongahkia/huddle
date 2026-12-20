@@ -73,3 +73,14 @@ test('local and real host transfers work in both directions without turning hist
  },fixture.csrf);
  expect(result.outward).toMatchObject({threads:1,comments:2});expect(result.returned.threads).toBeGreaterThanOrEqual(1);expect(result.hostAuthor).toBe(result.localAuthor);expect(result.hostAuthor).not.toBe('host:alex');expect(result.hostColor).toBe('rose');expect(result.hasProvenance).toBe(true);
 });
+
+test('local review edits, reacts, searches and deletes in browser storage without an API',async({page})=>{
+ const api:string[]=[];await page.route('**/api/**',route=>{api.push(route.request().url());return route.abort();});await localPage(page);await join(page);
+ await page.getByRole('button',{name:'Add page-wide comment',exact:true}).click();await page.getByLabel('Your comment',{exact:true}).fill('Local **draft** note');await page.getByRole('button',{name:'Post comment',exact:true}).click();
+ const mine=page.locator('article.comment').filter({hasText:'draft'});await expect(mine.locator('.rich strong')).toHaveText('draft');
+ await mine.getByRole('button',{name:'Add reaction',exact:true}).click();await mine.getByRole('button',{name:'Eyes',exact:true}).click();await expect(mine.getByRole('button',{name:'Eyes: 1, including you',exact:true})).toHaveAttribute('aria-pressed','true');
+ await mine.getByRole('button',{name:'Edit comment',exact:true}).click();await page.getByLabel('Edit comment',{exact:true}).fill('Local revised note');await page.getByRole('button',{name:'Save edit',exact:true}).click();await expect(page.locator('article.comment .edited')).toHaveText('edited');
+ await page.reload();await page.getByRole('button',{name:'Expand feedback',exact:true}).click();await page.getByRole('searchbox',{name:'Search comments',exact:true}).fill('REVISED');await page.getByRole('button',{name:'Search',exact:true}).click();await page.locator('button.search-hit').click();
+ const revised=page.locator('article.comment').filter({hasText:'Local revised note'});await expect(revised.getByRole('button',{name:'Eyes: 1, including you',exact:true})).toBeVisible();
+ await revised.getByRole('button',{name:'Delete comment',exact:true}).click();await page.getByRole('button',{name:'Delete',exact:true}).click();await expect(page.locator('article.comment.deleted')).toHaveCount(1);expect(api).toEqual([]);
+});
