@@ -1,6 +1,6 @@
 import {randomBytes,randomUUID} from 'node:crypto';
 import {CollaborationError,isCollaborationError,type Scope} from '../../shared/src/collaboration';
-import {assertRemovable,collections,scopedTransaction,type Backend,type Collection,type RecordValue,type Scan,type Transaction} from './backend';
+import {assertRemovable,collections,upgradableSchemas,scopedTransaction,type Backend,type Collection,type RecordValue,type Scan,type Transaction} from './backend';
 import {abortable} from './cancellation';
 import {digest} from './validation';
 
@@ -16,7 +16,7 @@ export interface MysqlPool {getConnection(): Promise<MysqlConnection>}
 export type MysqlOptions = {prefix?: string; timeoutMs?: number; snapshotTimeoutMs?: number; lockTimeoutMs?: number; beforeQuery?: (query: {text: string; values: readonly unknown[]; scope?: Scope}) => void | Promise<void>};
 type Options = Required<Omit<MysqlOptions,'beforeQuery'>> & Pick<MysqlOptions,'beforeQuery'>;
 type Query = (text: string,values?: MysqlValue[],scope?: Scope) => Promise<unknown>;
-const version = '1';
+const version = '2';
 function settings(input: MysqlOptions): Options {
   const result = {prefix:'huddle_',timeoutMs:15000,snapshotTimeoutMs:120000,lockTimeoutMs:1000,...input};
   if (!/^[a-z][a-z0-9_]{0,23}$/.test(result.prefix)) throw new Error('Use a lowercase MySQL table prefix of at most 24 characters.');
@@ -99,10 +99,11 @@ export async function installMysql(pool: MysqlPool,input: MysqlOptions = {},sign
     if (Number(acquired) !== 1) throw new CollaborationError('timeout','Feedback schema installation is busy.');
     try {
       await query(`CREATE TABLE IF NOT EXISTS ${table(options.prefix,'meta')}(meta_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,value LONGTEXT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin`);
-      const previous = rows(await query(`SELECT value FROM ${table(options.prefix,'meta')} WHERE meta_key=?`,['schema'])); if (previous.length && previous[0].value !== version) throw new CollaborationError('unavailable','Unsupported MySQL feedback schema version. Run its documented upgrade explicitly.');
+      const previous = rows(await query(`SELECT value FROM ${table(options.prefix,'meta')} WHERE meta_key=?`,['schema'])); if (previous.length && previous[0].value !== version && !(upgradableSchemas as readonly string[]).includes(String(previous[0].value))) throw new CollaborationError('unavailable','Unsupported MySQL feedback schema version. Run its documented upgrade explicitly.');
       for (const collection of collections) await query(`CREATE TABLE IF NOT EXISTS ${table(options.prefix,collection)}(scope_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,workspace LONGTEXT NOT NULL,environment LONGTEXT NOT NULL,id VARBINARY(512) NOT NULL,sort_time VARCHAR(100) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,thread_id VARBINARY(512),status VARCHAR(20) CHARACTER SET ascii COLLATE ascii_bin,page LONGTEXT,page_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin,actor_id LONGTEXT,actor_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin,expires_at BIGINT,data LONGTEXT NOT NULL,PRIMARY KEY(scope_key,id),INDEX scope_order(scope_key,sort_time,id),INDEX scope_thread(scope_key,thread_id,sort_time,id),INDEX scope_status(scope_key,status,sort_time,id),INDEX scope_page(scope_key,page_key,sort_time,id),INDEX scope_actor(scope_key,actor_key,expires_at)) ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin`);
       await validateTables(query,options.prefix); await query('START TRANSACTION');
       for (const [key,value] of [['dataset',randomUUID()],['cursor_secret',randomBytes(32).toString('hex')],['schema',version]]) await query(`INSERT INTO ${table(options.prefix,'meta')}(meta_key,value) VALUES(?,?) ON DUPLICATE KEY UPDATE meta_key=meta_key`,[key,value]);
+      await query(`UPDATE ${table(options.prefix,'meta')} SET value=? WHERE meta_key=?`,[version,'schema']); // additive upgrade from schema 1
       await query('COMMIT');
     } finally {if (!combined.aborted) await query('SELECT RELEASE_LOCK(?) released',[lock]);}
   });

@@ -3,10 +3,10 @@ import {randomBytes,randomUUID} from 'node:crypto';
 import {chmodSync,existsSync} from 'node:fs';
 import type {Scope} from '../../shared/src/collaboration';
 import {CollaborationError,isCollaborationError} from '../../shared/src/collaboration';
-import {assertRemovable,collections,scopedTransaction,type Backend,type Collection,type RecordValue,type Scan,type Transaction} from './backend';
+import {assertRemovable,collections,upgradableSchemas,scopedTransaction,type Backend,type Collection,type RecordValue,type Scan,type Transaction} from './backend';
 import {abortable} from './cancellation';
 
-const schemaVersion = '1';
+const schemaVersion = '2';
 const table = (name: Collection) => {if (!collections.includes(name)) throw new Error('Unknown feedback collection.'); return `huddle_${name}`;};
 const fields = {threadId: 'thread_id',status: 'status',page: 'page',actorId: 'actor_id'} as const;
 type Row = {id: string; workspace: string; environment: string; sort_time: string; data: string; thread_id: string | null; status: string | null; page: string | null; actor_id: string | null; expires_at: number | null};
@@ -43,7 +43,7 @@ export function installSqlite(path: string) {
     if (!existed) chmodSync(path,0o600); configure(db);
     db.exec('PRAGMA journal_mode=WAL; BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS huddle_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);');
     const previous = db.prepare('SELECT value FROM huddle_meta WHERE key=?').get('schema') as {value: string} | undefined;
-    if (previous && previous.value !== schemaVersion) throw new Error('Unsupported Huddle schema version; run its documented upgrade explicitly.');
+    if (previous && previous.value !== schemaVersion && !(upgradableSchemas as readonly string[]).includes(previous.value)) throw new Error('Unsupported Huddle schema version; run its documented upgrade explicitly.');
     for (const name of collections) {
       const target = table(name);
       db.exec(`CREATE TABLE IF NOT EXISTS ${target}(workspace TEXT NOT NULL,environment TEXT NOT NULL,id TEXT NOT NULL,sort_time TEXT NOT NULL,thread_id TEXT,status TEXT,page TEXT,actor_id TEXT,expires_at INTEGER,data TEXT NOT NULL,PRIMARY KEY(workspace,environment,id));
@@ -54,7 +54,7 @@ CREATE INDEX IF NOT EXISTS ${target}_page ON ${target}(workspace,environment,pag
 CREATE INDEX IF NOT EXISTS ${target}_actor ON ${target}(workspace,environment,actor_id,expires_at);`);
     }
     const insert = db.prepare('INSERT OR IGNORE INTO huddle_meta(key,value) VALUES(?,?)');
-    insert.run('schema',schemaVersion); insert.run('dataset',randomUUID()); insert.run('cursor_secret',randomBytes(32).toString('hex')); db.exec('COMMIT');
+    insert.run('schema',schemaVersion); insert.run('dataset',randomUUID()); insert.run('cursor_secret',randomBytes(32).toString('hex')); db.prepare('UPDATE huddle_meta SET value=? WHERE key=?').run(schemaVersion,'schema'); db.exec('COMMIT');
   } catch (value) {if (db.isTransaction) db.exec('ROLLBACK'); throw value;} finally {db.close();}
 }
 export class SqliteBackend implements Backend {
@@ -66,6 +66,7 @@ export class SqliteBackend implements Backend {
     this.db = new DatabaseSync(path); configure(this.db);
     try {
       const meta = Object.fromEntries((this.db.prepare('SELECT key,value FROM huddle_meta').all() as {key: string; value: string}[]).map(row => [row.key,row.value]));
+      if ((upgradableSchemas as readonly string[]).includes(meta.schema)) throw new Error('Huddle SQLite schema is out of date; run installSqlite() deliberately to upgrade it.');
       if (meta.schema !== schemaVersion || !meta.dataset || !meta.cursor_secret) throw new Error('Unsupported or incomplete Huddle SQLite schema.');
       if ((this.db.prepare('PRAGMA journal_mode').get() as {journal_mode: string}).journal_mode !== 'wal') throw new Error('Huddle SQLite requires WAL mode.');
       this.datasetId = meta.dataset; this.cursorSecret = meta.cursor_secret;

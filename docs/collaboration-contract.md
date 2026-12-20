@@ -57,7 +57,7 @@ Client network failures map to network, deadline expiry to timeout, and caller c
 
 ## Portable data and transfers
 
-The structural format is [huddle.feedback.v2.schema.json](schema/huddle.feedback.v2.schema.json), generated from `packages/shared/src/portable.ts` using `pnpm exec tsx scripts/feedback-schema.ts`. Regeneration must produce no diff. The parser additionally checks actual counts, duplicate IDs, references, scope membership, thread summaries, HTTP(S) navigation URLs and absence of URL credentials. JSON is the lossless format; Markdown escapes untrusted text and is not an import format.
+The structural format is [huddle.feedback.v3.schema.json](schema/huddle.feedback.v3.schema.json) (accepting v2 and v3 snapshots; see [ADR 0003](decisions/0003-review-contract-v3.md)), generated from `packages/shared/src/portable.ts` using `pnpm exec tsx scripts/feedback-schema.ts`. Regeneration must produce no diff. The parser additionally checks actual counts, duplicate IDs, references, scope membership, thread summaries, HTTP(S) navigation URLs and absence of URL credentials. JSON is the lossless format; Markdown escapes untrusted text and is not an import format.
 
 The machine-readable HTTP schema is [huddle.http.v2.openapi.json](schema/huddle.http.v2.openapi.json), generated with `pnpm exec tsx scripts/http-schema.ts`. Its structural schemas supplement the authorization, at-least-one-update-field, cursor and transactional rules above. Host-specific session/CSRF mechanisms cannot be replaced with a generic client-supplied identity header.
 

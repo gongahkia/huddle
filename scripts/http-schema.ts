@@ -8,7 +8,7 @@ const parameter = (name: string, required = false, schema: unknown = {type: 'str
 const paths: Record<string,Record<string,unknown>> = {};
 function route(method: string,path: string,response: string,status = '200',body?: string,query: string[] = []) {
   const parameters: unknown[] = path === '/exports' ? [] : [parameter('workspace',true),parameter('environment',true)];
-  for (const name of query) parameters.push(parameter(name,false,name === 'limit' ? {type: 'integer',minimum: 1,maximum: 100,default: 50} : name === 'status' ? {type: 'string',enum: ['open','resolved']} : {type: 'string'}));
+  for (const name of query) parameters.push(parameter(name,false,name === 'limit' ? {type: 'integer',minimum: 1,maximum: 100,default: 50} : name === 'status' ? {type: 'string',enum: ['open','in_progress','resolved']} : {type: 'string'}));
   if (path.includes('{id}')) parameters.push({name: 'id',in: 'path',required: true,schema: {type: 'string'}});
   const responses: Record<string,unknown> = {[status]: {description: 'Success',content: response === 'Download' ? {'application/json': {schema: ref('FeedbackSnapshot')},'text/markdown': {schema: {type: 'string'}}} : json(ref(response))}};
   for (const code of ['400','401','403','404','409','413','422','429','500','502','503','504']) responses[code] = {description: 'Typed sanitized failure',content: json(ref('Error'))};

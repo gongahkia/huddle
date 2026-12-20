@@ -2,13 +2,13 @@ import {randomBytes,randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import type {MongoClient,Db,ClientSession,Document,Filter,IndexDescription} from 'mongodb';
 import {CollaborationError,isCollaborationError,type Scope} from '../../shared/src/collaboration';
-import {assertRemovable,collections,scopedTransaction,type Backend,type Collection,type RecordValue,type Scan,type Transaction} from './backend';
+import {assertRemovable,collections,upgradableSchemas,scopedTransaction,type Backend,type Collection,type RecordValue,type Scan,type Transaction} from './backend';
 import {abortable} from './cancellation';
 import {digest} from './validation';
 
 export type MongodbOptions = {prefix?: string; timeoutMs?: number; snapshotTimeoutMs?: number; beforeOperation?: (operation: {operation: string; collection?: string; scope?: Scope}) => void | Promise<void>};
 type Options = Required<Omit<MongodbOptions,'beforeOperation'>> & Pick<MongodbOptions,'beforeOperation'>;
-const version = '1', collation = {locale:'simple'};
+const version = '2', collation = {locale:'simple'};
 function settings(input: MongodbOptions): Options {const result = {prefix:'huddle_',timeoutMs:15000,snapshotTimeoutMs:120000,...input}; if(!/^[a-z][a-z0-9_]{0,23}$/.test(result.prefix)) throw new Error('Use a lowercase MongoDB collection prefix of at most 24 characters.'); for(const value of [result.timeoutMs,result.snapshotTimeoutMs]) if(!Number.isSafeInteger(value) || value < 1 || value > 86400000) throw new Error('MongoDB timeouts must be positive integers of at most one day.'); return result;}
 const name = (prefix: string,collection: Collection | 'meta') => {if(collection !== 'meta' && !collections.includes(collection)) throw new Error('Unknown feedback collection.'); return prefix+collection;};
 const errorCode = (value: unknown) => value && typeof value === 'object' && 'code' in value ? value.code : undefined;
@@ -58,11 +58,12 @@ export async function installMongodb(client: MongoClient,db: Db,input: MongodbOp
   const options = settings(input), combined = AbortSignal.any([signal,AbortSignal.timeout(options.snapshotTimeoutMs)]), checked = guard(options,combined);
   try {
     validateClient(client,db,options); await replica(db,options,combined); const meta = db.collection<Metadata>(name(options.prefix,'meta'));
-    const previous = await checked('metadata',meta.collectionName,undefined,() => meta.findOne({_id:'installation'},{signal:combined})); if(previous && previous.schema !== version) throw new CollaborationError('unavailable','Unsupported MongoDB feedback schema version. Run its documented upgrade explicitly.');
+    const previous = await checked('metadata',meta.collectionName,undefined,() => meta.findOne({_id:'installation'},{signal:combined})); if(previous && previous.schema !== version && !(upgradableSchemas as readonly string[]).includes(previous.schema)) throw new CollaborationError('unavailable','Unsupported MongoDB feedback schema version. Run its documented upgrade explicitly.');
     for(const collection of ['meta',...collections] as const) {const target = name(options.prefix,collection); try {await checked('installCollection',target,undefined,() => db.command({create:target,collation,maxTimeMS:options.timeoutMs,writeConcern:{w:'majority'}},{signal:combined}));} catch(value) {if(errorCode(value) !== 48) throw value;} if(collection !== 'meta') await checked('installIndexes',target,undefined,() => db.command({createIndexes:target,indexes,maxTimeMS:options.timeoutMs,writeConcern:{w:'majority'}},{signal:combined}));}
     await validateCollections(db,options,combined);
     const session = client.startSession(), pending = new Set<Promise<unknown>>(), transaction = guard(options,combined,pending);
-    try {session.startTransaction({readConcern:{level:'snapshot'},writeConcern:{w:'majority'},readPreference:'primary',maxCommitTimeMS:options.timeoutMs}); await transaction('installMetadata',meta.collectionName,undefined,() => meta.updateOne({_id:'installation',schema:version},{$setOnInsert:{schema:version,dataset:randomUUID(),cursorSecret:randomBytes(32).toString('hex')}},{session,upsert:true,...{signal:combined}})); await transaction('commit',undefined,undefined,() => session.commitTransaction());} finally {await Promise.allSettled([...pending]); await session.endSession();}
+    try {session.startTransaction({readConcern:{level:'snapshot'},writeConcern:{w:'majority'},readPreference:'primary',maxCommitTimeMS:options.timeoutMs}); if(previous && previous.schema !== version) await transaction('upgradeMetadata',meta.collectionName,undefined,() => meta.updateOne({_id:'installation',schema:previous.schema},{$set:{schema:version}},{session,...{signal:combined}})); // additive upgrade from schema 1
+    await transaction('installMetadata',meta.collectionName,undefined,() => meta.updateOne({_id:'installation',schema:version},{$setOnInsert:{schema:version,dataset:randomUUID(),cursorSecret:randomBytes(32).toString('hex')}},{session,upsert:true,...{signal:combined}})); await transaction('commit',undefined,undefined,() => session.commitTransaction());} finally {await Promise.allSettled([...pending]); await session.endSession();}
   } catch(value) {if(combined.aborted) {if(signal.aborted) throw signal.reason; throw new CollaborationError('timeout','Feedback storage installation timed out.');} throw failure(value);}
 }
 export class MongodbBackend implements Backend {

@@ -1,5 +1,6 @@
 import {CollaborationError,type Scope} from '../collaboration';
-export const collections = ['scopes','threads','comments','history','events','requests','uploads','previews','jobs','provenance'] as const;
+export const collections = ['scopes','threads','comments','history','events','requests','uploads','previews','jobs','provenance','flows','attachments','blobs','reactions'] as const; // flows..reactions: storage schema 2 (ADR 0003)
+export const upgradableSchemas = ['1'] as const; // install upgrades these additively; open requires the current version
 export type Collection = typeof collections[number];
 export const temporaryCollections = ['uploads','previews','jobs'] as const;
 export type TemporaryCollection = typeof temporaryCollections[number];
