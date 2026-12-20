@@ -7,7 +7,7 @@ import {createExpressMiddleware} from '../../../packages/host/src/express';
 
 // this fictional host shares only the browser fixture's explicitly disposable backend.
 export async function addPlayground(app:Express,backend:Backend,origin:string) {
-  const csrf = randomUUID(), full = {directory:true,mentions:true,assignment:true,commentColors:true}, basic = {directory:false,mentions:false,assignment:false,commentColors:true};
+  const csrf = randomUUID(), full = {directory:true,mentions:true,assignment:true,commentColors:true,attachments:true}, basic = {directory:false,mentions:false,assignment:false,commentColors:true,attachments:false};
   const actors = {alex:{id:'playground:alex',name:'Alex Rivera'},morgan:{id:'playground:morgan',name:'Morgan Chen'},guest:{id:'playground:guest',name:'Guest'}};
   const members:Identity[] = [actors.alex,actors.morgan,...Array.from({length:62},(_,n) => ({id:`playground:member:${n}`,name:`Sample teammate ${n+1}`}))];
   type Fault = 'normal'|'slow'|'unavailable'|'writes'|'expired';
@@ -28,6 +28,10 @@ export async function addPlayground(app:Express,backend:Backend,origin:string) {
     await add('changing-target','Delivery notes','Try renaming, hiding or removing this heading using the example controls. Locate and reattach must stay useful.');
     await add('dialog-target','Notification preferences','This pin belongs inside a native dialog. Open Preferences to inspect it.');
     await add('settings-target','Workspace defaults','A discussion on the Settings page.',{page:'/playground/app/settings',pageUrl:origin+'/playground/app/settings'});
+    const embeds = {page:'/playground/app/embeds',pageUrl:origin+'/playground/app/embeds'};
+    await add('frame-cta','Read the notes','A pin inside a same-origin frame. Scroll the frame and the page.',{...embeds,idempotencyKey:`${workspace}:frame`,anchor:{kind:'element',selector:'[data-huddle-id="frame-cta"]',stableKey:'[data-huddle-id="frame-cta"]',tag:'button',label:'Read the notes',quote:'',x:.5,y:.5,frames:['[id="release-frame"]']}});
+    await add('badge-status','On track','A pin inside an open shadow root.',{...embeds,idempotencyKey:`${workspace}:shadow`,anchor:{kind:'element',selector:'[data-huddle-id="badge-status"]',stableKey:'[data-huddle-id="badge-status"]',tag:'strong',label:'On track',quote:'',x:.5,y:.5,shadowHosts:['[id="team-badge"]']}});
+    await add('trend-chart','Weekly progress chart','A region pin on the canvas: the last two weeks look flat.',{...embeds,idempotencyKey:`${workspace}:canvas`,anchor:{kind:'region',selector:'[id="trend-chart"]',tag:'canvas',label:'Weekly progress chart',quote:'',x:.7,y:.15,region:{width:.25,height:.4}}});
     if(workspace==='playground-busy') for(let n=0;n<65;n++) await add('shared-target','Launch checklist',`Busy workspace note ${n+1}: thread paging and dense shared anchors.`,{idempotencyKey:`${workspace}:busy:${n}`});
   }
   function session(request:Request):Session {const record = sessions.get(request.headers.get('X-Playground-Session') || ''); if(!record) throw new CollaborationError('unauthenticated','Choose a playground reviewer.');return record;}
@@ -58,9 +62,10 @@ export async function addPlayground(app:Express,backend:Backend,origin:string) {
   },async verifyMutation(request) {const record=session(request);if(request.headers.get('Origin')!==origin||request.headers.get('X-Playground-CSRF')!==csrf) throw new CollaborationError('forbidden','Playground mutation protection failed.');if(record.fault==='writes' && new URL(request.url).pathname!=='/api/playground/v2/exports') throw new CollaborationError('unavailable','Playground: this write failed. Your draft is kept. Switch Service back to Normal to retry.');}}));
   const root = resolve('dist/examples/testing/playground');
   const html = (file:string) => async (_request:express.Request,response:express.Response) => {
-    const nonce=randomUUID();response.setHeader('Content-Security-Policy',`default-src 'none'; script-src 'self'; style-src 'self' 'nonce-${nonce}'; connect-src 'self'; frame-src 'self' blob:; frame-ancestors 'self'; img-src 'self'; base-uri 'none'; form-action 'self'`);response.type('html').send((await readFile(resolve(root,file),'utf8')).replaceAll('__HUDDLE_NONCE__',nonce));
+    const nonce=randomUUID(),partner=origin.replace('//localhost:','//127.0.0.1:');response.setHeader('Content-Security-Policy',`default-src 'none'; script-src 'self'; style-src 'self' 'nonce-${nonce}'; connect-src 'self'; frame-src 'self' blob: ${partner}; frame-ancestors 'self'${file==='frame.html'?' '+origin:''}; img-src 'self' blob: data:; base-uri 'none'; form-action 'self'`);response.type('html').send((await readFile(resolve(root,file),'utf8')).replaceAll('__HUDDLE_NONCE__',nonce));
   };
   app.get(['/playground','/playground/'],html('index.html'));
-  app.get(['/playground/app/overview','/playground/app/settings'],html('app.html'));
+  app.get(['/playground/app/overview','/playground/app/settings','/playground/app/embeds'],html('app.html'));
+  app.get('/playground/app/frame',html('frame.html'));
   app.use('/playground',express.static(root,{index:false}));
 }

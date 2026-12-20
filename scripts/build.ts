@@ -26,7 +26,7 @@ for (const [name,entry] of Object.entries(entries)) {
 await cp('examples/local','dist/examples/local',{recursive:true});
 await cp('examples/html','dist/examples/html',{recursive: true}); await mkdir('dist/examples/html/vendor',{recursive:true});
 await mkdir('dist/examples/testing/playground',{recursive:true});
-for(const file of ['index.html','app.html','playground.css']) await cp('examples/testing/playground/'+file,'dist/examples/testing/playground/'+file);
+for(const file of ['index.html','app.html','frame.html','playground.css']) await cp('examples/testing/playground/'+file,'dist/examples/testing/playground/'+file);
 await build({entryPoints:['examples/testing/playground/index.ts','examples/testing/playground/app.ts'],bundle:true,format:'esm',target:'es2022',outdir:'dist/examples/testing/playground'});
 await cp('node_modules/jquery/dist/jquery.min.js','dist/examples/html/vendor/jquery.min.js'); await cp('node_modules/htmx.org/dist/htmx.min.js','dist/examples/html/vendor/htmx.min.js');
 await cp('examples/style.css','dist/examples/style.css'); await cp('dist/public/huddle.js','dist/examples/huddle.js');
@@ -48,7 +48,7 @@ for (const [name,entry] of Object.entries(hostEntries)) {
 }
 await mkdir('packages/host/dist/docs/schema',{recursive:true});
 await mkdir('packages/host/dist/docs/decisions',{recursive:true});
-for (const document of ['host-http.md','storage-options.md','host-transfers.md','server-matrix.md','collaboration-contract.md','frontend-progress.md','acceptance-current.md','migration-v0.2.md','browser-workflows.md','local-review.md','modes-release.md','ui-playground.md','decisions/0001-huddle-ui-dogfooding.md','decisions/0002-local-and-team-modes.md','decisions/0003-review-contract-v3.md','implementation-plan.adoc']) await cp('docs/'+document,'packages/host/dist/docs/'+document);
+for (const document of ['host-http.md','storage-options.md','host-transfers.md','server-matrix.md','collaboration-contract.md','frontend-progress.md','acceptance-current.md','migration-v0.2.md','browser-workflows.md','local-review.md','attachments.md','modes-release.md','ui-playground.md','decisions/0001-huddle-ui-dogfooding.md','decisions/0002-local-and-team-modes.md','decisions/0003-review-contract-v3.md','implementation-plan.adoc']) await cp('docs/'+document,'packages/host/dist/docs/'+document);
 await writeFile('packages/host/dist/docs/host-http.md',(await readFile('docs/host-http.md','utf8')).replace('../packages/host/README.md','../../README.md'));
 for (const schema of ['huddle.feedback.v3.schema.json','huddle.feedback.v2.schema.json','huddle.http.v2.openapi.json']) await cp('docs/schema/'+schema,'packages/host/dist/docs/schema/'+schema);
 await cp('packages/host/dist/docs','packages/browser/dist/docs',{recursive:true});
