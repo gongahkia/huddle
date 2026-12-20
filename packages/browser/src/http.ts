@@ -47,6 +47,10 @@ export function createHttpAdapter(options: HttpOptions = {}): CollaborationAdapt
     update: (scope,id,input,signal) => request(url(`/threads/${encode(id)}`,scope),'PATCH',signal,input),
     changes: (scope,cursor,signal) => request(url('/changes',scope,{cursor}),'GET',signal),
     directory: (scope,query,signal) => request(url('/directory',scope,query),'GET',signal),
+    listFlows: (scope,query,signal) => request(url('/flows',scope,query),'GET',signal),
+    flow: (scope,id,signal) => request(url(`/flows/${encode(id)}`,scope),'GET',signal),
+    createFlow: (scope,input,signal) => request(url('/flows',scope),'POST',signal,input),
+    updateFlow: (scope,id,input,signal) => request(url(`/flows/${encode(id)}`,scope),'PATCH',signal,input),
     async export(scope,format,signal) {
       const controller = new AbortController(), combined = AbortSignal.any([signal,controller.signal]);
       const timer = setTimeout(() => controller.abort(new CollaborationError('timeout','The host export timed out.')),timeout);

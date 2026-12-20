@@ -2,8 +2,8 @@ import {CollaborationError,isCollaborationError,isByteChunk,type CollaborationAd
 import {httpSchemas} from '../../shared/src/protocol';
 import {z} from 'zod';
 import {abortable} from './cancellation';
-import {detailSchema,listSchema,scopeSchema,validate} from './validation';
-export type HostApi = Pick<CollaborationAdapter,'session'|'list'|'detail'|'create'|'reply'|'update'|'changes'|'directory'> & Partial<Pick<CollaborationAdapter,'export'|'stageImport'|'previewImport'|'executeImport'|'importProgress'>>;
+import {detailSchema,flowListSchema,listSchema,scopeSchema,validate} from './validation';
+export type HostApi = Pick<CollaborationAdapter,'session'|'list'|'detail'|'create'|'reply'|'update'|'changes'|'directory'> & Partial<Pick<CollaborationAdapter,'export'|'stageImport'|'previewImport'|'executeImport'|'importProgress'|'listFlows'|'flow'|'createFlow'|'updateFlow'>>;
 export type HostHttpOptions = {
   api(request: Request,signal: AbortSignal): HostApi | Promise<HostApi>;
   verifyMutation(request: Request,signal: AbortSignal): void | Promise<void>;
@@ -46,6 +46,7 @@ function query(url: URL,allowed: string[]): Record<string,string> {
 }
 const pageSize = (value: string | undefined) => {if(value === undefined) return undefined; if(!/^[1-9]\d{0,2}$/.test(value)) throw new CollaborationError('validation','Choose a feedback page limit from 1 to 100.'); return Number(value);};
 const routeId = (value: string) => {try {return validate(z.string().min(1).max(512),decodeURIComponent(value));} catch {throw new CollaborationError('validation','Invalid feedback record identifier.');}};
+function flows<T>(value: T | undefined): T {if(value === undefined) throw new CollaborationError('not_found','Flows are unavailable.'); return value;}
 function required<T>(value: T | undefined): T {if(value === undefined) throw new CollaborationError('unavailable','This host has not configured feedback transfers.'); return value;}
 async function downloadResponse(download: Download,format: 'json'|'markdown',signal: AbortSignal,abort: () => void,cleanup: () => void) {
   if(typeof download.filename !== 'string' || !download.filename || download.filename.length > 200) throw new CollaborationError('unavailable','The host returned an invalid feedback download.');
@@ -77,14 +78,18 @@ export function createHostHandler(input: HostHttpOptions): HostHandler {
           query(url,[]); const value = validate(httpSchemas.Export,await json(request,options.bodyLimitBytes,signal)); for(const environment of value.scope.environments) await api.session({workspace:value.scope.workspace,environment},signal); const download = await required(api.export).call(api,value.scope,value.format,signal);
           const response = await downloadResponse(download,value.format,signal,() => controller.abort(),cleanup); streaming = true; return response;
         }
-        const extra = path === '/threads' && method === 'GET' ? ['page','status','cursor','limit'] : /^\/threads\/[^/]+$/.test(path) && method === 'GET' ? ['commentsCursor','historyCursor','limit'] : path === '/changes' ? ['cursor'] : path === '/directory' ? ['search','cursor'] : [];
+        const extra = path === '/threads' && method === 'GET' ? ['page','status','flowId','cursor','limit'] : path === '/flows' && method === 'GET' ? ['status','cursor','limit'] : /^\/threads\/[^/]+$/.test(path) && method === 'GET' ? ['commentsCursor','historyCursor','limit'] : path === '/changes' ? ['cursor'] : path === '/directory' ? ['search','cursor'] : [];
         const params = query(url,['workspace','environment',...extra]), scope: Scope = validate(scopeSchema,{workspace:params.workspace,environment:params.environment});
         if(method === 'GET' && path === '/session') return Response.json(await api.session(scope,signal),{headers});
         // Authorize before reading a potentially large upload or revealing unavailable host capabilities.
         await api.session(scope,signal);
-        const detail = path.match(/^\/threads\/([^/]+)$/), replies = path.match(/^\/threads\/([^/]+)\/replies$/), job = path.match(/^\/imports\/jobs\/([^/]+)$/);
+        const flow = path.match(/^\/flows\/([^/]+)$/), detail = path.match(/^\/threads\/([^/]+)$/), replies = path.match(/^\/threads\/([^/]+)\/replies$/), job = path.match(/^\/imports\/jobs\/([^/]+)$/);
         let value: unknown, status = 200;
-        if(method === 'GET' && path === '/threads') value = await api.list(scope,validate(listSchema,{page:params.page,status:params.status,cursor:params.cursor,limit:pageSize(params.limit)}),signal);
+        if(method === 'GET' && path === '/threads') value = await api.list(scope,validate(listSchema,{page:params.page,status:params.status,flowId:params.flowId,cursor:params.cursor,limit:pageSize(params.limit)}),signal);
+        else if(method === 'GET' && path === '/flows') value = await flows(api.listFlows).call(api,scope,validate(flowListSchema,{status:params.status,cursor:params.cursor,limit:pageSize(params.limit)}),signal);
+        else if(method === 'POST' && path === '/flows') {value = await flows(api.createFlow).call(api,scope,validate(httpSchemas.CreateFlow,await json(request,options.bodyLimitBytes,signal)),signal); status = 201;}
+        else if(method === 'GET' && flow) value = await flows(api.flow).call(api,scope,routeId(flow[1]),signal);
+        else if(method === 'PATCH' && flow) value = await flows(api.updateFlow).call(api,scope,routeId(flow[1]),validate(httpSchemas.UpdateFlow,await json(request,options.bodyLimitBytes,signal)),signal);
         else if(method === 'GET' && detail) value = await api.detail(scope,routeId(detail[1]),validate(detailSchema,{commentsCursor:params.commentsCursor,historyCursor:params.historyCursor,limit:pageSize(params.limit)}),signal);
         else if(method === 'POST' && path === '/threads') {value = await api.create(scope,validate(httpSchemas.Create,await json(request,options.bodyLimitBytes,signal)),signal); status = 201;}
         else if(method === 'POST' && replies) value = await api.reply(scope,routeId(replies[1]),validate(httpSchemas.Reply,await json(request,options.bodyLimitBytes,signal)),signal);

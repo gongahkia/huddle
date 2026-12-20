@@ -1,9 +1,10 @@
 import type { Runtime } from './runtime';
 import * as z from "zod/mini";
-import { CollaborationError, type Capabilities, type ChangePage, type Comment, type Create, type Detail, type DetailQuery, type History, type Identity, type ImportMapping, type ExportScope, type ListQuery, type Page, type Reply, type Scope, type Session, type Thread, type Update } from '../collaboration';
+import { CollaborationError, type AttachmentRef, type Capabilities, type ChangePage, type Comment, type Create, type CreateFlow, type Detail, type DetailQuery, type Flow, type FlowDetail, type FlowStep, type History, type Identity, type ImportMapping, type ExportScope, type ListQuery, type Page, type Reply, type Scope, type Session, type Thread, type ThreadStatus, type Update, type UpdateFlow } from '../collaboration';
+import { portableShapes } from '../portable';
 import { httpSchemas } from '../protocol';
 import type { Backend, Collection, RecordValue, Transaction } from './backend';
-import { createValidation, identitySchema, listSchema, detailSchema, scopeSchema, validate } from './validation';
+import { createValidation, identitySchema, listSchema, flowListSchema, detailSchema, scopeSchema, validate } from './validation';
 import { abortable } from './cancellation';
 import { exportFeedback } from './export';
 import { FeedbackImports, type TransferOptions } from './import';
@@ -34,12 +35,20 @@ type Access = Authorization & {
 };
 type RequestRecord = {
     hash: string;
-    threadId: string;
+    threadId: string; // the created or changed record: a thread, or a flow for flow operations
 };
+type Edge = { time: string; id: string };
 const edgeSchema = z.strictObject({ time: z.string().check(z.maxLength(100)), id: z.string().check(z.minLength(1)).check(z.maxLength(512)) });
 const sequenceSchema = z.string().check(z.regex(/^\d{1,20}$/));
 const timestamp = () => new Date().toISOString();
-const threadRow = (thread: Thread): RecordValue<Thread> => ({ ...thread, time: new Date(thread.updatedAt).toISOString(), data: thread });
+// thread rows index their flow in the generic threadId column so list({flowId}) stays an indexed scan in every backend.
+export const threadRow = (thread: Thread): RecordValue<Thread> => ({ ...thread, threadId: thread.flowId, time: new Date(thread.updatedAt).toISOString(), data: thread });
+export const flowRow = (flow: Flow): RecordValue<Flow> => ({ workspace: flow.workspace, environment: flow.environment, id: flow.id, status: flow.status, time: new Date(flow.updatedAt).toISOString(), data: flow });
+const newer = (a: Edge, b: Edge) => a.time > b.time ? -1 : a.time < b.time ? 1 : a.id > b.id ? -1 : a.id < b.id ? 1 : 0;
+// readers without the triage capability see in_progress as open (ADR 0003)
+const openView = <T extends { status: ThreadStatus }>(item: T): T => item.status === 'in_progress' ? { ...item, status: 'open' } : item;
+const safeUrl = (value: string) => { const url = new URL(value); if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
+    throw new CollaborationError('validation', 'Choose a safe HTTP(S) page URL.'); return url.href; };
 export class ReviewStore {
     private transfers: FeedbackImports;
     private readonly validation;
@@ -104,13 +113,25 @@ export class ReviewStore {
     }
     private binding(scope: Scope, kind: string, query: unknown) { return { scope, kind, query }; }
     async list(scope: Scope, input: ListQuery, signal: AbortSignal): Promise<Page<Thread>> {
-        await this.access(scope, signal);
-        const query = validate(listSchema, input), limit = query.limit ?? 50, binding = this.binding(scope, 'threads', { page: query.page, status: query.status });
-        const before = query.cursor ? this.validation.decodeCursor(this.backend.cursorSecret, binding, query.cursor, edgeSchema) : undefined;
+        const access = await this.access(scope, signal), query = validate(listSchema, input);
+        if (query.flowId !== undefined && !access.capabilities.flows)
+            throw new CollaborationError('validation', 'Flows are not supported by this host.');
+        return this.page<Thread>(access, 'threads', { page: query.page, threadId: query.flowId }, { page: query.page, status: query.status, flowId: query.flowId }, query.status, query.cursor, query.limit ?? 50, signal);
+    }
+    private async page<T extends { status: ThreadStatus }>(access: Access, collection: 'threads' | 'flows', filter: { page?: string; threadId?: string }, bound: unknown, status: ThreadStatus | undefined, cursor: string | undefined, limit: number, signal: AbortSignal): Promise<Page<T>> {
+        const triage = !!access.capabilities.triage, scope = access.scope, binding = this.binding(scope, collection, bound);
+        if (status === 'in_progress' && !triage)
+            throw new CollaborationError('validation', 'Triage is not supported by this host.');
+        const before = cursor ? this.validation.decodeCursor(this.backend.cursorSecret, binding, cursor, edgeSchema) : undefined;
+        // without triage, open also covers in_progress records: merge both indexed scans in list order.
+        const statuses = status === 'open' && !triage ? ['open', 'in_progress'] : [status];
         return this.backend.snapshot(signal, async (tx) => {
-            const rows = await tx.scan<Thread>('threads', scope, { page: query.page, status: query.status, before, direction: 'desc', limit: limit + 1 }), items = rows.slice(0, limit);
-            const last = items.at(-1);
-            return { items: items.map(item => item.data), nextCursor: rows.length > limit && last ? this.validation.encodeCursor(this.backend.cursorSecret, binding, { time: last.time, id: last.id }) : null };
+            const rows: RecordValue<T>[] = [];
+            for (const selected of statuses)
+                rows.push(...await tx.scan<T>(collection, scope, { ...filter, status: selected, before, direction: 'desc', limit: limit + 1 }));
+            rows.sort(newer);
+            const items = rows.slice(0, limit), last = items.at(-1);
+            return { items: items.map(item => triage ? item.data : openView(item.data)), nextCursor: rows.length > limit && last ? this.validation.encodeCursor(this.backend.cursorSecret, binding, { time: last.time, id: last.id }) : null };
         });
     }
     private async detailIn(tx: Transaction, scope: Scope, id: string, query: DetailQuery): Promise<Detail> {
@@ -123,12 +144,13 @@ export class ReviewStore {
         return { thread: thread.data, comments: await page<Comment>('comments', query.commentsCursor), history: await page<History>('history', query.historyCursor) };
     }
     async detail(scope: Scope, id: string, input: DetailQuery, signal: AbortSignal) {
-        await this.access(scope, signal);
+        const access = await this.access(scope, signal);
         validate(z.string().check(z.minLength(1)).check(z.maxLength(512)), id);
         const query = validate(detailSchema, input);
-        return this.backend.snapshot(signal, tx => this.detailIn(tx, scope, id, query));
+        return this.present(access, await this.backend.snapshot(signal, tx => this.detailIn(tx, scope, id, query)));
     }
-    private async event(tx: Transaction, scope: Scope, threadId: string, kind: 'created' | 'updated' | 'imported') {
+    private present(access: Access, detail: Detail): Detail { return access.capabilities.triage ? detail : { ...detail, thread: openView(detail.thread) }; }
+    private async event(tx: Transaction, scope: Scope, threadId: string, kind: 'created' | 'updated' | 'imported', flowId?: string) {
         const previous = await tx.get<{
             value: string;
         }>('scopes', scope, 'clock'), value = BigInt(previous?.data.value ?? '0') + 1n;
@@ -136,25 +158,28 @@ export class ReviewStore {
             throw new CollaborationError('unavailable', 'The feedback change cursor is exhausted.');
         await tx.put('scopes', { ...scope, id: 'clock', time: '', data: { value: String(value) } }, !previous);
         const id = String(value).padStart(20, '0');
-        await tx.put('events', { ...scope, id, time: id, threadId, data: { threadId, kind } }, true);
+        await tx.put('events', { ...scope, id, time: id, threadId, data: { threadId, kind, ...(flowId ? { flowId } : {}) } }, true);
     }
     private async audit(tx: Transaction, access: Access, id: string, action: string, data: History['data']) {
         const history: History = { id: this.runtime.uuid(), threadId: id, actor: access.actor, action, data, createdAt: timestamp() };
         await tx.put('history', { ...access.scope, id: history.id, time: history.createdAt, threadId: id, data: history }, true);
     }
-    private async mutate(access: Access, operation: string, idempotencyKey: string, payload: unknown, signal: AbortSignal, run: (tx: Transaction) => Promise<Thread>): Promise<Detail> {
+    private async idempotent<T>(access: Access, operation: string, idempotencyKey: string, payload: unknown, signal: AbortSignal, run: (tx: Transaction) => Promise<string>, read: (tx: Transaction, id: string) => Promise<T>): Promise<T> {
         const key = this.validation.digest({ actor: access.actor.id, operation, idempotencyKey }), hash = this.validation.digest(payload);
         return this.backend.transaction(access.scope, signal, async (tx) => {
             const previous = await tx.get<RequestRecord>('requests', access.scope, key);
             if (previous) {
                 if (previous.data.hash !== hash)
                     throw new CollaborationError('conflict', 'This request key was already used with different content.');
-                return this.detailIn(tx, access.scope, previous.data.threadId, {});
+                return read(tx, previous.data.threadId);
             }
-            const result = await run(tx);
-            await tx.put('requests', { ...access.scope, id: key, time: timestamp(), actorId: access.actor.id, data: { hash, threadId: result.id } }, true);
-            return this.detailIn(tx, access.scope, result.id, {});
+            const id = await run(tx);
+            await tx.put('requests', { ...access.scope, id: key, time: timestamp(), actorId: access.actor.id, data: { hash, threadId: id } }, true);
+            return read(tx, id);
         });
+    }
+    private async mutate(access: Access, operation: string, idempotencyKey: string, payload: unknown, signal: AbortSignal, run: (tx: Transaction) => Promise<Thread>): Promise<Detail> {
+        return this.present(access, await this.idempotent(access, operation, idempotencyKey, payload, signal, async tx => (await run(tx)).id, (tx, id) => this.detailIn(tx, access.scope, id, {})));
     }
     private validateContent(body: string, mentions: string[], access: Access) {
         if (!body.trim())
@@ -173,12 +198,22 @@ export class ReviewStore {
             throw new CollaborationError('validation', 'Comment colors are not supported by this host.');
         this.validateContent(parsed.body, mentions, access);
         const identities = await this.identities(access, mentions, signal);
-        const url = new URL(parsed.pageUrl);
-        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
-            throw new CollaborationError('validation', 'Choose a safe HTTP(S) page URL.');
+        const pageUrl = safeUrl(parsed.pageUrl);
+        if ((parsed.flowId !== undefined || parsed.flowStepId !== undefined) && (!access.capabilities.flows || parsed.flowId === undefined))
+            throw new CollaborationError('validation', access.capabilities.flows ? 'Choose the flow of this flow step.' : 'Flows are not supported by this host.');
+        if (parsed.journey !== undefined && !access.capabilities.journey)
+            throw new CollaborationError('validation', 'Journey trails are not supported by this host.');
+        // journey pages never carry query strings or fragments (ADR 0003 journey privacy)
+        if (parsed.journey?.some(step => /[?#]/.test(step.page)))
+            throw new CollaborationError('validation', 'Journey steps cannot include query strings or fragments.');
         return this.mutate(access, 'create', parsed.idempotencyKey, parsed, signal, async (tx) => {
+            if (parsed.flowId !== undefined) {
+                const flow = await tx.get<Flow>('flows', scope, parsed.flowId);
+                if (!flow || (parsed.flowStepId !== undefined && !flow.data.steps.some(step => step.id === parsed.flowStepId)))
+                    throw new CollaborationError('validation', 'Choose an existing flow and step in this review scope.');
+            }
             const now = timestamp(), id = this.runtime.uuid(), comment: Comment = { id: this.runtime.uuid(), threadId: id, author: access.actor, body: parsed.body, ...(parsed.color ? { color: parsed.color } : {}), mentions: identities, createdAt: now };
-            const thread: Thread = { ...scope, id, page: parsed.page, pageUrl: url.href, release: parsed.release, viewContext: parsed.viewContext, anchor: parsed.anchor, ...(parsed.color ? { color: parsed.color } : {}), status: 'open', assignee: null, createdBy: access.actor, createdAt: now, updatedAt: now, version: 1, commentCount: 1, latestComment: comment };
+            const thread: Thread = { ...scope, id, page: parsed.page, pageUrl, release: parsed.release, viewContext: parsed.viewContext, anchor: parsed.anchor, ...(parsed.color ? { color: parsed.color } : {}), status: 'open', assignee: null, createdBy: access.actor, createdAt: now, updatedAt: now, version: 1, commentCount: 1, latestComment: comment, ...(parsed.flowId ? { flowId: parsed.flowId } : {}), ...(parsed.flowStepId ? { flowStepId: parsed.flowStepId } : {}), ...(parsed.journey?.length ? { journey: parsed.journey } : {}) };
             await tx.put('threads', threadRow(thread), true);
             await tx.put('comments', { ...scope, id: comment.id, time: now, threadId: id, data: comment }, true);
             await this.audit(tx, access, id, 'created', {});
@@ -211,6 +246,8 @@ export class ReviewStore {
             throw new CollaborationError('validation', 'Choose a feedback change.');
         if (parsed.assigneeId !== undefined && !access.capabilities.assignment)
             throw new CollaborationError('validation', 'Assignment is not supported by this host.');
+        if (parsed.status === 'in_progress' && !access.capabilities.triage)
+            throw new CollaborationError('validation', 'Triage is not supported by this host.');
         const assignee = parsed.assigneeId ? (await this.identities(access, [parsed.assigneeId], signal))[0] : null;
         return this.mutate(access, `update:${id}`, parsed.idempotencyKey, parsed, signal, async (tx) => {
             const row = await this.getThread(tx, scope, id);
@@ -222,6 +259,100 @@ export class ReviewStore {
             await this.event(tx, scope, id, 'updated');
             return thread;
         });
+    }
+    // flows (ADR 0003 part C): ordered, versioned steps with a discussion thread that carries the flow history.
+    private async flowAccess(scope: Scope, signal: AbortSignal) {
+        const access = await this.access(scope, signal);
+        if (!access.capabilities.flows)
+            throw new CollaborationError('not_found', 'Flows are unavailable.');
+        return access;
+    }
+    private async flowIn(tx: Transaction, access: Access, id: string): Promise<FlowDetail> {
+        const row = await tx.get<Flow>('flows', access.scope, id);
+        if (!row)
+            throw new CollaborationError('not_found', 'Flow is unavailable.');
+        const threads = new Map<string, Thread>();
+        for (const linked of [row.data.threadId, ...row.data.steps.flatMap(step => step.threadId ? [step.threadId] : [])]) {
+            const found = threads.has(linked) ? undefined : await tx.get<Thread>('threads', access.scope, linked);
+            if (found) threads.set(found.id, found.data);
+        }
+        let after: Edge | undefined;
+        while (threads.size < 200) {
+            const rows = await tx.scan<Thread>('threads', access.scope, { threadId: id, after, limit: 100 });
+            for (const item of rows) if (threads.size < 200) threads.set(item.id, item.data);
+            if (rows.length < 100) break;
+            after = { time: rows[99].time, id: rows[99].id };
+        }
+        const triage = !!access.capabilities.triage;
+        return { flow: triage ? row.data : openView(row.data), threads: [...threads.values()].map(item => triage ? item : openView(item)) };
+    }
+    // capture seam: per-step screenshots reference an uploaded attachment; the attachments part (ADR 0003 B) owns upload, claim and expiry.
+    protected async resolveAttachment(tx: Transaction, access: Access, id: string): Promise<AttachmentRef> {
+        const row = access.capabilities.attachments ? await tx.get<AttachmentRef>('attachments', access.scope, id) : undefined;
+        if (!row)
+            throw new CollaborationError('validation', access.capabilities.attachments ? 'Choose an uploaded attachment from this review scope.' : 'Attachments are not supported by this host.');
+        return validate(portableShapes.attachmentRef, row.data);
+    }
+    private async flowSteps(tx: Transaction, access: Access, input: (CreateFlow['steps'][number] & { id?: string })[], previous: FlowStep[]): Promise<FlowStep[]> {
+        const steps: FlowStep[] = [], ids = new Set<string>();
+        for (const item of input) {
+            const old = item.id === undefined ? undefined : previous.find(step => step.id === item.id);
+            if ((item.id !== undefined && !old) || (item.id !== undefined && ids.has(item.id)))
+                throw new CollaborationError('validation', 'Choose existing, distinct flow steps.');
+            if (item.threadId !== undefined && !await tx.get('threads', access.scope, item.threadId))
+                throw new CollaborationError('validation', 'Link feedback threads from this review scope.');
+            const attachment = item.attachmentId !== undefined ? await this.resolveAttachment(tx, access, item.attachmentId) : old?.attachment;
+            const step: FlowStep = { id: old?.id ?? this.runtime.uuid(), page: item.page, pageUrl: safeUrl(item.pageUrl), title: item.title, ...(item.anchor ? { anchor: item.anchor } : {}), ...(attachment ? { attachment } : {}), ...(item.threadId ? { threadId: item.threadId } : {}) };
+            ids.add(step.id);
+            steps.push(step);
+        }
+        return steps;
+    }
+    async listFlows(scope: Scope, input: { status?: ThreadStatus; cursor?: string; limit?: number }, signal: AbortSignal): Promise<Page<Flow>> {
+        const access = await this.flowAccess(scope, signal), query = validate(flowListSchema, input);
+        return this.page<Flow>(access, 'flows', {}, { status: query.status }, query.status, query.cursor, query.limit ?? 50, signal);
+    }
+    async flow(scope: Scope, id: string, signal: AbortSignal): Promise<FlowDetail> {
+        const access = await this.flowAccess(scope, signal);
+        validate(portableShapes.id, id);
+        return this.backend.snapshot(signal, tx => this.flowIn(tx, access, id));
+    }
+    async createFlow(scope: Scope, input: CreateFlow, signal: AbortSignal): Promise<FlowDetail> {
+        const access = await this.flowAccess(scope, signal), parsed = validate(httpSchemas.CreateFlow, input);
+        if (!parsed.steps.length)
+            throw new CollaborationError('validation', 'Start a flow with at least one step.');
+        return this.idempotent(access, 'flow:create', parsed.idempotencyKey, parsed, signal, async (tx) => {
+            const steps = await this.flowSteps(tx, access, parsed.steps, []), now = timestamp(), id = this.runtime.uuid(), threadId = this.runtime.uuid(), first = steps[0];
+            const thread: Thread = { ...scope, id: threadId, page: first.page, pageUrl: first.pageUrl, anchor: { kind: 'page', selector: 'body', label: `Flow: ${parsed.name}`.slice(0, 4096), quote: '', x: .5, y: .5 }, status: 'open', assignee: null, createdBy: access.actor, createdAt: now, updatedAt: now, version: 1, commentCount: 0, latestComment: null, flowId: id };
+            const flow: Flow = { ...scope, id, name: parsed.name, ...(parsed.description !== undefined ? { description: parsed.description } : {}), status: 'open', steps, threadId, createdBy: access.actor, createdAt: now, updatedAt: now, version: 1 };
+            await tx.put('threads', threadRow(thread), true);
+            await tx.put('flows', flowRow(flow), true);
+            await this.audit(tx, access, threadId, 'flow.created', { flowId: id, name: flow.name, steps: steps.map(step => step.id) });
+            await this.event(tx, scope, threadId, 'created', id);
+            return id;
+        }, (tx, id) => this.flowIn(tx, access, id));
+    }
+    async updateFlow(scope: Scope, id: string, input: UpdateFlow, signal: AbortSignal): Promise<FlowDetail> {
+        const access = await this.flowAccess(scope, signal), parsed = validate(httpSchemas.UpdateFlow, input);
+        validate(portableShapes.id, id);
+        if (parsed.name === undefined && parsed.description === undefined && parsed.status === undefined && parsed.steps === undefined)
+            throw new CollaborationError('validation', 'Choose a flow change.');
+        if (parsed.status === 'in_progress' && !access.capabilities.triage)
+            throw new CollaborationError('validation', 'Triage is not supported by this host.');
+        return this.idempotent(access, `flow:update:${id}`, parsed.idempotencyKey, parsed, signal, async (tx) => {
+            const row = await tx.get<Flow>('flows', scope, id);
+            if (!row)
+                throw new CollaborationError('not_found', 'Flow is unavailable.');
+            if (row.data.version !== parsed.expectedVersion)
+                throw new CollaborationError('conflict', 'The flow changed. Refetch before updating it.');
+            const before = row.data, steps = parsed.steps ? await this.flowSteps(tx, access, parsed.steps, before.steps) : before.steps;
+            const flow: Flow = { ...before, name: parsed.name ?? before.name, ...(parsed.description !== undefined || before.description !== undefined ? { description: parsed.description ?? before.description } : {}), status: parsed.status ?? before.status, steps, version: before.version + 1, updatedAt: Date.parse(before.updatedAt) > Date.now() ? before.updatedAt : timestamp() };
+            const summary = (item: Flow) => ({ name: item.name, description: item.description ?? null, status: item.status, steps: item.steps.map(step => step.id) });
+            await tx.put('flows', flowRow(flow), false);
+            await this.audit(tx, access, before.threadId, 'flow.updated', { flowId: id, before: summary(before), after: summary(flow) });
+            await this.event(tx, scope, before.threadId, 'updated', id);
+            return id;
+        }, (tx, flowId) => this.flowIn(tx, access, flowId));
     }
     async changes(scope: Scope, cursor: string | undefined, signal: AbortSignal): Promise<ChangePage> {
         await this.access(scope, signal);

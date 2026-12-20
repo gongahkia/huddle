@@ -4,7 +4,8 @@ import { CollaborationError } from '../collaboration';
 export const scopeSchema = z.strictObject({ workspace: z.string().check(z.minLength(1)).check(z.maxLength(512)), environment: z.string().check(z.minLength(1)).check(z.maxLength(512)) });
 export const identitySchema = z.strictObject({ id: z.string().check(z.minLength(1)).check(z.maxLength(512)), name: z.string().check(z.minLength(1)).check(z.maxLength(1000)) });
 const optionalCursor = z.optional(z.string().check(z.minLength(1)).check(z.maxLength(2048)));
-export const listSchema = z.strictObject({ page: z.optional(z.string().check(z.maxLength(4096))), status: z.optional(z.enum(['open', 'resolved'])), cursor: optionalCursor, limit: z.optional(z.int().check(z.gte(1)).check(z.lte(100))) });
+export const listSchema = z.strictObject({ page: z.optional(z.string().check(z.maxLength(4096))), status: z.optional(z.enum(['open', 'in_progress', 'resolved'])), flowId: z.optional(z.string().check(z.minLength(1)).check(z.maxLength(512))), cursor: optionalCursor, limit: z.optional(z.int().check(z.gte(1)).check(z.lte(100))) });
+export const flowListSchema = z.strictObject({ status: z.optional(z.enum(['open', 'in_progress', 'resolved'])), cursor: optionalCursor, limit: z.optional(z.int().check(z.gte(1)).check(z.lte(100))) });
 export const detailSchema = z.strictObject({ commentsCursor: optionalCursor, historyCursor: optionalCursor, limit: z.optional(z.int().check(z.gte(1)).check(z.lte(100))) });
 export function validate<T>(schema: z.core.$ZodType<T>, input: unknown, maxDepth = 32): T {
     // Check depth/cycles before recursive Zod schemas can exhaust the stack.
