@@ -39,7 +39,7 @@ for (const example of ['react','angular','vue','svelte','preact','solid']) {
 const meta = JSON.parse(await readFile('package.json','utf8'));
 await writeFile('dist/build.json',JSON.stringify({version: meta.version,node: process.version}) + '\n');
 console.log('Built browser SDK, declarations and seven framework/HTML examples.');
-const hostEntries = {store:'packages/host/src/store.ts',sqlite:'packages/host/src/sqlite.ts',postgres:'packages/host/src/postgres.ts',mysql:'packages/host/src/mysql.ts',mongodb:'packages/host/src/mongodb.ts',http:'packages/host/src/http.ts',next:'packages/host/src/next.ts',express:'packages/host/src/express.ts',fastify:'packages/host/src/fastify.ts'};
+const hostEntries = {store:'packages/host/src/store.ts',sqlite:'packages/host/src/sqlite.ts',postgres:'packages/host/src/postgres.ts',mysql:'packages/host/src/mysql.ts',mongodb:'packages/host/src/mongodb.ts',http:'packages/host/src/http.ts',next:'packages/host/src/next.ts',express:'packages/host/src/express.ts',fastify:'packages/host/src/fastify.ts',document:'packages/host/src/document.ts',s3:'packages/host/src/s3.ts',git:'packages/host/src/git.ts'};
 await rm('packages/host/dist',{recursive:true,force:true});
 await build({entryPoints:hostEntries,bundle:true,splitting:true,platform:'node',target:'node24',format:'esm',packages:'external',outdir:'packages/host/dist',chunkNames:'chunks/[name]-[hash]'});
 for (const [name,entry] of Object.entries(hostEntries)) {
