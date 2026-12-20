@@ -456,7 +456,8 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
     pin.setAttribute('aria-describedby',preview.id); preview.replaceChildren(el('strong',thread.anchor.label),el('p',excerpt(latestText(thread) || 'Open this thread to read the discussion.')),el('small',`${thread.latestComment?.author.name || ''} · ${thread.commentCount} ${thread.commentCount === 1 ? 'comment' : 'comments'}`)); preview.hidden = false;
     preview.style.maxHeight = '';
     const rect = pin.getBoundingClientRect(), width = preview.offsetWidth; let height = preview.offsetHeight;
-    const rightFits = rect.right + width + 10 <= innerWidth - 12, leftFits = rect.left - width - 10 >= 12;
+    const box = ui.querySelector('.panel')?.getBoundingClientRect(), clear = (x: number) => !box?.width || x + width <= box.left - 6 || x >= box.right + 6 || rect.top + height < box.top || rect.top > box.bottom; // never cover the open panel's controls
+    const rightFits = rect.right + width + 10 <= innerWidth - 12 && clear(rect.right + 10), leftFits = rect.left - width - 10 >= 12 && clear(rect.left - width - 10);
     const left = rightFits ? rect.right + 10 : leftFits ? rect.left - width - 10 : (rect.left + rect.right - width) / 2;
     let top = rect.top;
     if(!rightFits && !leftFits) {
