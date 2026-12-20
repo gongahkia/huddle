@@ -34,7 +34,7 @@ ADR 0003 part B. All of it is optional: a host enables it by returning `attachme
 
 ## Widget capture
 
-The composer shows **Screenshot** and, where the browser supports it, **Exact capture**. Both open an area picker: drag to select, or use **Capture visible page** (keyboard default); Escape cancels. Up to six screenshots per comment are previewed with **Remove** buttons before posting. Nothing is uploaded until **Post**; the upload is reused if posting is retried. Threads show thumbnails; each opens a full-size viewer dialog (Escape or Close returns focus to the thumbnail).
+The composer's **Add screenshot or image** button opens a menu with **Screenshot** and **Attach image** (PNG, JPEG or WebP from a file picker). Pasting or dropping an image into the composer also attaches it; such images carry no capture metadata. **Exact capture** is no longer offered in the widget (the code remains in the capture chunk but is unreachable from the UI). **Screenshot** opens an area picker: drag to select, or use **Capture visible page** (keyboard default); Escape cancels. Up to six screenshots per comment are previewed with **Remove** buttons before posting. Nothing is uploaded until **Post**; the upload is reused if posting is retried. Threads show thumbnails; each opens a full-size viewer dialog (Escape or Close returns focus to the thumbnail).
 
 The capture code loads only when a screenshot is taken, outside the 76,800-byte core budget. ESM builds load it as a code-split chunk (≈3.5 KB gzip). The single-file `local-embed.js` loads `huddle-capture.js` (≈3.3 KB gzip, an ES module) from the same directory as itself, so deploy both files together; under a host CSP the script's origin must be allowed by `script-src` (as `'self'` for a same-origin install). If the file is missing, **Screenshot** reports that the screenshot could not be captured and posting without it still works. The team `embed.js` has headroom and still includes capture inline. Flows, triage and journey (`huddle-flows.js`, requested when the widget mounts so the journey trail can record) and the transfer panel (`huddle-transfers.js`, requested when **Transfer feedback** is first opened) load the same way, as code-split chunks in ESM builds; the package consumer check counts only code loaded up front against the budget and reports on-demand bytes separately.
 
@@ -50,7 +50,7 @@ Fidelity limits (it is an approximation, not a pixel copy):
 - Nested scroll positions render at the top; page scroll and `position: fixed` are preserved. Hover/focus states, animations, form state other than checkboxes/radios/selects and `<dialog>` top-layer ordering may differ.
 - The host CSP must allow `img-src data: blob:` (the render is a `data:` SVG image; thumbnails are `blob:` URLs).
 
-### Exact capture (screen capture)
+### Exact capture (screen capture, not offered in the widget since the redesign)
 
 Uses `getDisplayMedia`; the browser asks for permission **every time** and the stream is stopped after a single frame. Huddle's UI is hidden while the frame is taken and host-excluded elements are painted over with grey blocks. Only a shared **browser tab** whose aspect ratio matches the page is accepted; windows or screens are refused so other applications are never uploaded. A declined prompt is not reported as an error. Automated tests substitute a fixture stream for the browser's picker, which automation cannot answer.
 

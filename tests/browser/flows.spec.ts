@@ -24,10 +24,10 @@ test('records, reorders and walks a three-page flow, posts a step comment with a
  await review.getByRole('button',{name:'Next step →',exact:true}).click();await expect(app.locator('h1:visible')).toContainText('Workspace defaults');await expanded(app);await expect(review.getByRole('list',{name:'Flow steps'}).locator('li').nth(1)).toHaveAttribute('aria-current','step');
  // journey (in-memory, this document): typed values and query strings never enter the trail
  await app.locator('#workspace-name').fill('typed-secret-value');await app.getByRole('link',{name:'Overview',exact:true}).click();await settled(app);await app.getByRole('link',{name:'Settings',exact:true}).click();await settled(app);
- await review.getByRole('button',{name:'Comment on this step',exact:true}).click();const journey=review.locator('details.journey');await expect(journey).toBeVisible();
+ await review.getByRole('button',{name:'Comment on this step',exact:true}).click();const composer=app.locator('form:has(#huddle-body)'),journey=composer.locator('details.journey-steps');await expect(composer.getByLabel('Attach journey',{exact:true})).toBeChecked();await journey.locator('summary').click(); // the step composer: a floating card for element steps, the panel for page steps
  const trail=await journey.locator('li').allTextContents();expect(trail.join(' ')).not.toContain('typed-secret-value');expect(trail.join(' ')).not.toContain('?');expect(trail.some(item=>item.includes('Viewed /playground/app/settings'))).toBe(true);expect(trail.some(item=>item.includes('Clicked “Overview”'))).toBe(true);
- const before=await journey.locator('li').count();await review.getByRole('button',{name:'Remove journey step 1',exact:true}).click();await expect(journey.locator('li')).toHaveCount(before-1);
- await expect(review.getByText(new RegExp(`Flow: ${name} · step 2`))).toBeVisible();await review.getByLabel('Your comment',{exact:true}).fill('The save button should say what it saves.');await review.getByRole('button',{name:'Post comment',exact:true}).click();await expect(review.getByText('Comment saved.',{exact:true})).toBeVisible();
+ const before=await journey.locator('li').count();await composer.getByRole('button',{name:'Remove journey step 1',exact:true}).click();await expect(journey.locator('li')).toHaveCount(before-1);
+ await expect(composer.getByText(new RegExp(`Flow: ${name} · step 2`))).toBeVisible();await composer.getByLabel('Your comment',{exact:true}).fill('The save button should say what it saves.');await composer.getByRole('button',{name:'Post comment',exact:true}).click();await expect(review.getByText('Comment saved.',{exact:true})).toBeVisible();
  await expect(review.getByText(`Journey (${before-1} steps)`,{exact:true})).toBeVisible();
  // triage board: filter by the flow and move the step comment to In progress with the keyboard-operable select
  await review.getByRole('button',{name:'Back to comments',exact:true}).click();await review.getByRole('button',{name:'Board',exact:true}).click();await settled(app);
@@ -41,5 +41,5 @@ test('records, reorders and walks a three-page flow, posts a step comment with a
 test('basic capabilities hide flows, the board and journeys',async ({page})=>{
  await page.setViewportSize({width:1440,height:1000});await page.goto(origin+'/playground/?reviewer=alex&scenario=isolated&capabilities=basic');await expect(page.locator('#connection')).toContainText('ready',{timeout:20000});const app=page.frameLocator('#preview');await app.getByRole('button',{name:'Expand feedback',exact:true}).click();await settled(app);
  const review=panel(app);await expect(review.getByRole('button',{name:'Flows',exact:true})).toHaveCount(0);await expect(review.getByRole('button',{name:'Board',exact:true})).toHaveCount(0);
- await review.getByRole('button',{name:'Add page-wide comment',exact:true}).click();await expect(review.locator('details.journey')).toHaveCount(0);
+ await review.getByRole('button',{name:'Add page-wide comment',exact:true}).click();await expect(review.locator('.journey')).toHaveCount(0);
 });

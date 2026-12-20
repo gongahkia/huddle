@@ -52,7 +52,7 @@ When the session has `journey`, the widget keeps a trail in memory for the curre
 - **What it records:** the page path, with everything from `?` or `#` removed, after your `redact` hook has run. For clicks, it records only the accessible label or text of links, buttons, summaries and elements with role button, link, tab or menuitem. Labels are cut to 80 characters and go through `redact(label, 'journey.label')`.
 - **What it never records:** typed text, form field values, query strings, fragments, clicks inside Huddle, clicks on elements excluded by `data-huddle-exclude`, `data-feedback-ui` or `excludeElement`, and clicks inside inputs, textareas, selects or editable content.
 - **Where it lives:** memory only. It is not written to storage, does not cross tabs, and starts over on every full page load. Same-document navigation (`pushState`, `popstate`, `hashchange`) keeps it.
-- **Before posting:** a new comment's composer shows **Journey (n steps) attached**, with **Remove** on each step. Only the steps that remain are sent, as `journey` on the new thread. If no steps remain, nothing is sent.
+- **Before posting:** a new comment's composer shows an **Attach journey** checkbox (on by default) and a chip with the step count; the chip opens the steps, each with **Remove**. Only the steps that remain are sent, as `journey` on the new thread. If the checkbox is off or no steps remain, nothing is sent.
 - **On the server:** `journey` is accepted only with the capability. It allows at most 20 steps and only the actions `navigate` and `click`, and it rejects a page that contains `?` or `#`. Exports and imports carry it as part of the thread.
 
 ## Transfers

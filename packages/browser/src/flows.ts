@@ -22,7 +22,7 @@ const plain = (page: string) => page.split(/[?#]/)[0] || '/';
 const input = (step: FlowStep) => ({id: step.id,page: step.page,pageUrl: step.pageUrl,title: step.title,...(step.anchor ? {anchor: step.anchor} : {}),...(step.threadId ? {threadId: step.threadId} : {})});
 export function createViews(host: ViewsHost) {
   let view: View = 'comments', flows: Flow[] = [], detail: FlowDetail | undefined, board: Thread[] | undefined, boardMore = false, busy = false, name = '', sequence = 0, link: Link | undefined;
-  let filter = {flow: '',page: '',assignee: '',band: ''}, trail: JourneyStep[] = [], draft: {anchor: Anchor; steps: JourneyStep[]} | undefined;
+  let filter = {flow: '',page: '',assignee: '',band: ''}, trail: JourneyStep[] = [], draft: {anchor: Anchor; steps: JourneyStep[]; off?: boolean} | undefined, journeyOpen = false;
   const {el} = host, key = () => crypto.randomUUID();
   const heading = () => [...document.querySelectorAll('h1')].find(node => !host.excluded(node) && (node.checkVisibility?.() ?? !!node.getClientRects().length))?.textContent?.replace(/\s+/g,' ').trim();
   const recording = () => host.store()?.read<{id: string; name: string}>('flow-recording');
@@ -92,7 +92,7 @@ export function createViews(host: ViewsHost) {
     const names: [View,string][] = [['comments','Comments'],...(available() ? [['flows','Flows']] as [View,string][] : []),...(host.capability('triage') ? [['board','Board']] as [View,string][] : [])];
     if (names.length < 2) {view = 'comments'; return;}
     const bar = el('div',undefined,'row view-tabs'); bar.setAttribute('role','group'); bar.setAttribute('aria-label','Feedback views');
-    for (const [value,label] of names) {const tab = host.button(label,() => show(value),view === value ? 'primary' : 'quiet'); tab.id = 'huddle-view-'+value; tab.setAttribute('aria-pressed',String(view === value)); bar.append(tab);}
+    for (const [value,label] of names) {const tab = host.action(label,value === 'comments' ? 'bubble' : value,() => show(value),true,view === value ? 'primary' : ''); tab.id = 'huddle-view-'+value; tab.setAttribute('aria-pressed',String(view === value)); bar.append(tab);}
     content.append(bar);
   }
   function banner(content: HTMLElement) {
@@ -162,14 +162,17 @@ export function createViews(host: ViewsHost) {
     tabs,banner,navigated,resume,
     render(content: HTMLElement): boolean {if (view === 'flows' && available()) renderFlows(content); else if (view === 'board' && host.capability('triage')) renderBoard(content); else return false; return true;},
     // journey in the composer: a per-draft copy the reviewer can trim before posting
-    composer(form: HTMLElement,anchor: Anchor) {
+    composer(tools: HTMLElement,form: HTMLElement,anchor: Anchor) {
       if (link && link.anchor === anchor) {const flow = detail?.flow.id === link.flowId ? detail.flow : flows.find(item => item.id === link!.flowId); if (flow) form.append(el('p',`Flow: ${flow.name}${link.flowStepId ? ' · step '+(flow.steps.findIndex(item => item.id === link!.flowStepId) + 1) : ''}`,'muted'));}
       if (!host.capability('journey')) return; if (draft?.anchor !== anchor) draft = {anchor,steps: [...trail]}; if (!draft.steps.length) return;
-      const box = el('details',undefined,'journey'), summary = el('summary',`Journey (${draft.steps.length} ${draft.steps.length === 1 ? 'step' : 'steps'}) attached`); summary.id = 'huddle-journey'; box.open = true; box.append(summary);
+      const count = draft.steps.length, wrap = el('div',undefined,'journey'), label = el('label'), check = el('input'), box = el('details',undefined,'journey-steps'), summary = el('summary',String(count));
+      check.type = 'checkbox'; check.id = 'huddle-journey-attach'; check.checked = !draft.off; check.addEventListener('change',() => {draft!.off = !check.checked;}); label.append(check,'Attach journey');
+      summary.id = 'huddle-journey'; summary.setAttribute('aria-label',`Show ${count} journey ${count === 1 ? 'step' : 'steps'}`); summary.title = 'Show journey steps'; box.open = journeyOpen; box.addEventListener('toggle',() => {if (box.isConnected) journeyOpen = box.open;}); box.append(summary);
+      const pop = el('div',undefined,'journey-pop');
       const list = el('ol'); for (const [index,item] of draft.steps.entries()) {const row = el('li',item.action === 'click' ? `Clicked “${item.label}” on ${item.page}` : `Viewed ${item.page}`), remove = host.button('Remove',() => {draft!.steps.splice(index,1); host.render();},'quiet'); remove.setAttribute('aria-label',`Remove journey step ${index + 1}`); remove.id = 'huddle-journey-remove-'+index; row.append(remove); list.append(row);}
-      box.append(list,el('small','Only page paths and clicked control labels from this tab. No typed text, form values or query strings.')); form.append(box);
+      pop.append(list,el('small','Pages and clicked labels only. Nothing you typed is recorded.')); box.append(pop); wrap.append(label,box); tools.append(wrap);
     },
-    extras(anchor: Anchor) {return {...(link?.anchor === anchor ? {flowId: link.flowId,...(link.flowStepId ? {flowStepId: link.flowStepId} : {})} : {}),...(host.capability('journey') && draft?.anchor === anchor && draft.steps.length ? {journey: draft.steps} : {})};},
+    extras(anchor: Anchor) {return {...(link?.anchor === anchor ? {flowId: link.flowId,...(link.flowStepId ? {flowStepId: link.flowStepId} : {})} : {}),...(host.capability('journey') && draft?.anchor === anchor && draft.steps.length && !draft.off ? {journey: draft.steps} : {})};},
     thread(box: HTMLElement,thread: Thread) {
       const flow = thread.flowId ? flows.find(item => item.id === thread.flowId) || (detail?.flow.id === thread.flowId ? detail.flow : undefined) : undefined;
       if (thread.flowId && available()) box.append(host.button(flow ? `Open flow “${flow.name}”` : 'Open flow',() => {view = 'flows'; void run(stamp => loadDetail(thread.flowId!,stamp)); host.open(thread);},'quiet'));

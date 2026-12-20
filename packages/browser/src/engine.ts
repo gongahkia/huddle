@@ -130,6 +130,7 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
   function loadViews() {if(views || !(['flows','triage','journey'] as const).some(name => settings.capabilities?.[name] !== false)) return; void loadFlows().then(module => {if(destroyed || views) return; views = module.createViews(viewsHost); views.navigated(); if(session) void views.resume(); render();},error => {console.warn('Huddle could not load flows, triage and journey.',error);});} // starts at mount: the journey trail records before the panel opens
   function render() {
     if (destroyed) return;
+    if(!floating()&&highlight.classList.contains('composing')){highlight.classList.remove('composing');highlight.hidden=true;}
     host.toggleAttribute('data-huddle-open',opened || pinning);
     host.toggleAttribute('data-huddle-collapsed',opened && collapsed && !pinning);
     const focused = shadow.activeElement as HTMLElement | null, focusId = focused?.id || (document.activeElement === document.body || document.activeElement === host ? pendingFocus : undefined);
@@ -139,13 +140,13 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
     if(!opened && settings.launcher==='hidden') {clearPins();return;}
     if (!opened || collapsed) {
       const dock=el('aside',undefined,'review-dock');dock.setAttribute('aria-label','Collapsed Huddle feedback');
-      const handle=action('Move feedback toolbar','grip',()=>{});handle.disabled=false;handle.classList.add('drag-handle');
-      const expand=action('Expand feedback','expand',()=>controller.open(),false);expand.disabled=false;expand.setAttribute('aria-expanded','false');expand.setAttribute('aria-controls','huddle-panel');
-      expand.querySelector('span')!.textContent='Huddle';dock.append(handle,expand);if(opened&&(error||stale)){const status=el('span',error?'Feedback unavailable':'Updates paused','sr-only');status.setAttribute('role','status');dock.append(status);}
+      const handle=grip('Move feedback toolbar'),count=threads.filter(t=>t.status!=='resolved').length;
+      const expand=action('Expand feedback','bubble',()=>controller.open());expand.disabled=false;if(count){expand.setAttribute('aria-description',`${count} open`);expand.title=`Expand feedback (${count} open)`;}expand.classList.add('chat');expand.setAttribute('aria-expanded','false');expand.setAttribute('aria-controls','huddle-panel');
+      if(count){const badge=el('span',count>99?'99+':String(count),'count');badge.setAttribute('aria-hidden','true');expand.append(badge);}dock.append(handle,addPin(),expand);if(opened&&(error||stale)){const status=el('span',error?'Feedback unavailable':'Updates paused','sr-only');status.setAttribute('role','status');dock.append(status);}
       ui.append(dock);presentation.attach(dock,handle);presentation.finish(ui);if(opened)scheduleResolution();else clearPins();return;
     }
     const panel = el('aside',undefined,'panel'); panel.id = 'huddle-panel'; panel.setAttribute('aria-label','Huddle feedback');
-    const header = el('header'), heading = el('div',undefined,'row between'), brand = el('div',undefined,'brand'), tools = el('div',undefined,'row tools'); const movePanel=action('Move feedback panel','grip',()=>{});movePanel.disabled=false;movePanel.classList.add('drag-handle');brand.append(movePanel,icon('comment'),el('h2','Huddle'));
+    const header = el('header'), heading = el('div',undefined,'row between'), brand = el('div',undefined,'brand'), tools = el('div',undefined,'row tools'); const movePanel=grip('Move feedback panel');brand.append(movePanel);if(session&&!needsOnboarding()&&!editingName)brand.append(addPin());
     const info = action('Review details','info',() => {scopeExpanded = !scopeExpanded; render();}); info.setAttribute('aria-expanded',String(scopeExpanded)); info.setAttribute('aria-controls','huddle-scope');
     const nameScreen=needsOnboarding()||editingName;
     if(session&&!nameScreen) tools.append(action('Transfer feedback','transfer',openTransfers));
@@ -162,9 +163,9 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
     if (error) {const node = el('p',error,'notice error'); node.setAttribute('role','alert'); content.append(node);}
     if (notice) {const node = el('p',notice,'notice'); node.setAttribute('role','status'); content.append(node);}
     if (!session) content.append(el('p',connecting ? 'Checking review access…' : 'Use your application’s existing sign-in to access team feedback.','muted'),button('Check access again',() => {void initialize();}));
-    else {if(transfers?.active()) transfers.render(content,currentContext.page); else if (!anchor && !selected) renderList(header,content); else renderThread(content);}
+    else {if(transfers?.active()) transfers.render(content,currentContext.page); else if (!selected && (!anchor || floating())) renderList(content); else renderThread(content);}
     const footer = el('footer',undefined,'panel-footer'); const reviewer=session&&settings.onDisplayNameChange?button(session.actor.name,()=>{editingName=true;scopeExpanded=false;nameValue='';error='';hidePreview();render();shadow.getElementById('huddle-display-name')?.focus();},'quiet'):el('span',session?.actor.name||'Feedback','muted');if(reviewer instanceof HTMLButtonElement){reviewer.setAttribute('aria-label','Edit reviewer name');reviewer.title='Change your display name';}if(settings.reviewMode==='local'){const mode=el('span','Local','badge');mode.title='Feedback stays in this browser. Export or copy it to share.';const identity=el('div',undefined,'row');identity.append(reviewer,mode);footer.append(identity,info);}else footer.append(reviewer,info);
-    panel.append(header,content,footer); ui.append(panel); content.scrollTop = scroll;presentation.attach(panel,movePanel,'panel');presentation.finish(ui);
+    panel.append(header,content,footer); ui.append(panel); content.scrollTop = scroll;presentation.attach(panel,movePanel,'panel');presentation.finish(ui);if(session&&floating()&&!transfers?.active())renderCard();
     pendingFocus = undefined;
     if (focusId) {const target = shadow.getElementById(focusId); if(target && 'disabled' in target && target.disabled) pendingFocus = focusId; else {const next = target || shadow.querySelector<HTMLElement>('.content button:not([disabled])'); next?.focus({preventScroll: true}); if(selection && (next instanceof HTMLTextAreaElement || next instanceof HTMLInputElement) && selection.start !== null && selection.end !== null) next.setSelectionRange(selection.start,selection.end);}}
     scheduleResolution();
@@ -181,20 +182,19 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
     catch(value) {if(stamp === epoch && sequence === memberSequence) setError(value);}
     finally {if(stamp === epoch && sequence === memberSequence) {memberLoading = false; render();}}
   }
-  function paint(node:HTMLElement,value?:CommentColor){const palette={green:'#175f4c',blue:'#1d4ed8',violet:'#6d28d9',amber:'#92400e',rose:'#be123c',slate:'#334155'};if(value&&COMMENT_COLORS.includes(value)){node.style.setProperty('--huddle-comment-color',palette[value]);node.dataset.color=value;}else{node.style.removeProperty('--huddle-comment-color');delete node.dataset.color;}}
   function targetBadge(state:Exclude<ResolvedAnchor['state'],'ok'>){const badge=el('span',undefined,'badge target-state');badge.setAttribute('role','img');badge.setAttribute('aria-label',anchorWarnings[state]);badge.title=anchorWarnings[state];badge.append(icon(state==='hidden'?'hidden':'warning'));return badge;}
-  function renderList(header: HTMLElement,content: HTMLElement) {
-    const actions = el('div',undefined,'row compose-actions'); actions.append(action('Add pinned comment','pin',() => startPin(false),false,'primary'),action('Add page-wide comment','page',pageComment,false)); header.append(actions);
-    views?.banner(content); views?.tabs(content); if(views?.render(content)) return;
-    if (commentUi.search(content)) return;
+  function renderList(content: HTMLElement) {
+    views?.banner(content); const bar = el('div',undefined,'row toolbar'), page = action('Add page-wide comment','page',pageComment); content.append(bar); views?.tabs(bar);
+    if(views?.render(content)) {bar.append(page); return;}
+    const searching = commentUi.search(bar,content); bar.append(page); if (searching) return;
     const listHeading = el('div',undefined,'row between list-heading'); listHeading.append(el('h3',allPages ? 'All comments' : 'This page'),el('small',`${threads.length}${nextCursor ? '+' : ''} ${threads.length === 1 ? 'thread' : 'threads'}`)); content.append(listHeading);
     const filters = el('div',undefined,'row filters');
     for (const [label,value,change] of [['All pages',allPages,() => {allPages = !allPages; listCursor = undefined; void refresh().catch(() => {});}],['Show resolved',resolved,() => {resolved = !resolved; listCursor = undefined; void refresh().catch(() => {});}]] as const) {const labelNode = el('label'), check = el('input'); check.type = 'checkbox'; check.checked = value; check.addEventListener('change',change); labelNode.append(check,document.createTextNode(label)); filters.append(labelNode);} content.append(filters);
     for (const thread of threads) {
-      const card = button('',() => {void chooseThread(thread.id);},'thread'), title = el('div',undefined,'row between'); card.id = 'huddle-thread-'+encodeURIComponent(thread.id); title.append(el('strong',thread.anchor.label));
+      const card = button('',() => {void chooseThread(thread.id);},'thread'), title = el('div',undefined,'row title'); card.id = 'huddle-thread-'+encodeURIComponent(thread.id); title.append(avatar(thread.latestComment?.author||thread.createdBy),el('strong',thread.anchor.label));
       if (unread(thread)) title.append(el('span','New','badge new'));
       const found = resolutions.get(thread.id); if (found && found.state !== 'ok') title.append(targetBadge(found.state));
-      paint(card,thread.color);card.append(title,el('p',excerpt(latestText(thread) || (thread.flowId ? 'Flow discussion. No comments yet.' : ''),180),'thread-excerpt'),el('small',`${thread.latestComment ? thread.latestComment.author.name+' · ' : ''}${thread.commentCount} ${thread.commentCount === 1 ? 'comment' : 'comments'}`)); if(thread.status !== 'open') title.append(el('span',thread.status === 'resolved' ? 'Resolved' : 'In progress','badge'));
+      card.append(title,el('p',excerpt(latestText(thread) || (thread.flowId ? 'Flow discussion. No comments yet.' : ''),180),'thread-excerpt'),el('small',`${thread.latestComment ? thread.latestComment.author.name+' · ' : ''}${thread.commentCount} ${thread.commentCount === 1 ? 'comment' : 'comments'}`)); title.append(statusDot(thread.status));
       if (thread.page !== currentContext.page) card.append(el('p',thread.page,'muted')); content.append(card);
     }
     if (!threads.length) {const empty = el('div',undefined,'empty-state'); empty.append(icon('comment'),el('h3',loading ? 'Loading feedback…' : 'No comments yet'),el('p','Pin a comment to an element, or leave a note about this page.','muted')); content.append(empty);}
@@ -231,17 +231,12 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
       if(capability('assignment')&&capability('directory')&&adapter.directory){const assign=action('Assign','assign',()=>{assignmentExpanded=!assignmentExpanded;render();if(assignmentExpanded&&!memberLoaded)void loadDirectory();},false);assign.setAttribute('aria-expanded',String(assignmentExpanded));assign.setAttribute('aria-controls','huddle-assignment');actions.append(assign);}
       box.append(actions);views?.thread(box,thread);if(assignmentExpanded&&capability('assignment')&&capability('directory')&&adapter.directory)renderAssignment(box,thread);content.append(box);
     }
-    for (const comment of selected?.comments.items || []) {const article = el('article');paint(article,comment.color);article.className='comment';commentUi.comment(article,comment,selected!.thread.id); shots.thumbnails(article,comment); content.append(article);}
+    for (const comment of selected?.comments.items || []) {const article = el('article','','comment');commentUi.comment(article,comment,selected!.thread.id); shots.thumbnails(article,comment); content.append(article);}
     if(selected){
       if(commentCursor)content.append(button('First replies',()=>{commentCursor=undefined;void loadDetail(selected!.thread.id).catch(()=>{});}));
       if(selected.comments.nextCursor!==null)content.append(button('Next replies',()=>{commentCursor=selected!.comments.nextCursor!;void loadDetail(selected!.thread.id).catch(()=>{});}));
     }
-    const form = el('form'), label = el('label',selected ? 'Reply' : 'Your comment'); label.htmlFor = 'huddle-body'; const textarea = el('textarea'); textarea.id = 'huddle-body'; textarea.maxLength = 3000; textarea.required = true; textarea.value = body; textarea.addEventListener('input',() => {body = textarea.value; persistDraft();},{signal:uiSignal}); form.append(label,textarea); commentUi.composer(textarea);
-    if(capability('mentions')&&capability('directory')&&adapter.directory)composerCleanup=attachMentions({textarea,parent:form,selected:mentionIds.map(id=>({id,name:mentionNames.get(id)||members.find(member=>member.id===id)?.name||'Selected member'})),signal:AbortSignal.any([life.signal,contextLife.signal]),search:(query,signal)=>call(inner=>adapter.directory!(scope(),query,AbortSignal.any([inner,signal]))),change:selection=>{mentionIds=selection.map(member=>member.id);mentionNames.clear();for(const member of selection)mentionNames.set(member.id,member.name);persistDraft();},error:value=>{if(isCollaborationError(value)&&['forbidden','unauthenticated'].includes(value.code))setError(value);else notify(value);}});
-    if(capability('commentColors')){const palette=el('fieldset',undefined,'color-picker');palette.append(el('legend','Comment color'));for(const value of COMMENT_COLORS){const option=el('label'),radio=el('input');radio.type='radio';radio.name='huddle-comment-color';radio.value=value;radio.checked=color===value;radio.setAttribute('aria-label',value[0].toUpperCase()+value.slice(1));radio.disabled=busy;radio.addEventListener('change',()=>{color=value;store?.write('comment-color',color);persistDraft();},{signal:uiSignal});const swatch=el('span',undefined,'color-swatch');paint(swatch,value);option.title=value[0].toUpperCase()+value.slice(1);option.append(radio,swatch);palette.append(option);}form.append(palette);}
-    if(!selected&&anchor)views?.composer(form,anchor);
-    if(attaching()) shots.composer(form,busy);
-    const submit = el('button',busy ? 'Saving…' : selected ? 'Post reply' : 'Post comment','primary'); submit.id = 'huddle-submit-comment'; submit.type = 'submit'; submit.disabled = busy || shots.busy; form.append(submit); form.addEventListener('submit',event => {event.preventDefault(); void save();},{signal:uiSignal}); content.append(form);
+    composer(content);
     if(selected){
       const history = el('details'), summary = el('summary','Thread history'); summary.id = 'huddle-history'; history.open = historyExpanded; history.addEventListener('toggle',() => {if(history.isConnected) historyExpanded = history.open;}); history.append(summary);
       for (const record of selected.history.items) {const entry = el('details'), label = el('summary',`${record.actor.name} · ${record.action} · ${new Date(record.createdAt).toLocaleString()}`); label.id = 'huddle-history-'+encodeURIComponent(record.id); entry.open = historyEntry === record.id; entry.append(label); if(entry.open) entry.append(el('pre',JSON.stringify({actor:record.actor,data:record.data,provenance:record.provenance},null,2))); entry.addEventListener('toggle',() => {if(!entry.isConnected) return; if(entry.open && historyEntry !== record.id) {historyEntry = record.id; render();} else if(!entry.open && historyEntry === record.id) historyEntry = undefined;}); history.append(entry);}
@@ -249,6 +244,44 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
       if (selected.history.nextCursor !== null) history.append(button('Next history',() => {historyCursor = selected!.history.nextCursor!; void loadDetail(selected!.thread.id).catch(() => {});}));
       content.append(history);
     }
+  }
+  function composer(parent:HTMLElement,card=false) {
+    const form = el('form',undefined,card ? 'card-form' : undefined), label = el('label',selected ? 'Reply' : 'Your comment',card ? 'sr-only' : undefined); label.htmlFor = 'huddle-body'; const textarea = el('textarea'); textarea.id = 'huddle-body'; textarea.maxLength = 3000; textarea.required = true; textarea.value = body; if(card) textarea.placeholder = 'Add a comment…'; textarea.addEventListener('input',() => {body = textarea.value; persistDraft();},{signal:uiSignal}); textarea.addEventListener('paste',event => {if(attaching()) shots.paste(event);},{signal:uiSignal}); form.append(label,textarea); commentUi.composer(textarea);
+    if(capability('mentions')&&capability('directory')&&adapter.directory)composerCleanup=attachMentions({textarea,parent:form,selected:mentionIds.map(id=>({id,name:mentionNames.get(id)||members.find(member=>member.id===id)?.name||'Selected member'})),signal:AbortSignal.any([life.signal,contextLife.signal]),search:(query,signal)=>call(inner=>adapter.directory!(scope(),query,AbortSignal.any([inner,signal]))),change:selection=>{mentionIds=selection.map(member=>member.id);mentionNames.clear();for(const member of selection)mentionNames.set(member.id,member.name);persistDraft();},error:value=>{if(isCollaborationError(value)&&['forbidden','unauthenticated'].includes(value.code))setError(value);else notify(value);}});
+    const tools = el('div',undefined,'row composer-tools'); if(!selected&&anchor)views?.composer(tools,form,anchor); if(attaching()) shots.composer(tools,form,busy);
+    const submit = action(busy ? 'Saving…' : selected ? 'Post reply' : 'Post comment','send',() => {},true,'primary send'); submit.id = 'huddle-submit-comment'; submit.type = 'submit'; submit.disabled = busy || shots.busy; tools.append(submit); form.append(tools); form.addEventListener('submit',event => {event.preventDefault(); void save();},{signal:uiSignal}); parent.append(form);
+  }
+  const floating = () => !!anchor && !selected && anchor.kind !== 'page';
+  let cardAnchor: Anchor | undefined;
+  function renderCard() {
+    const card = el('section',undefined,'composer-card'); card.id = 'huddle-composer'; card.setAttribute('aria-label','New comment'); if(cardAnchor !== anchor) {cardAnchor = anchor; card.classList.add('enter');}
+    const close = action('Cancel comment','close',() => {persistDraft(); anchor = undefined; body = ''; mentionIds = []; shots.clear(); render();}); close.disabled = false; close.classList.add('dismiss'); card.append(close); composer(card,true);
+    card.addEventListener('dragover',event => {if(attaching() && event.dataTransfer?.types.includes('Files')) event.preventDefault();},{signal:uiSignal}); card.addEventListener('drop',event => {if(attaching() && event.dataTransfer?.files.length) {event.preventDefault(); void shots.add(event.dataTransfer.files);}},{signal:uiSignal});
+    ui.append(card); placeCard();
+  }
+  // the new-comment card sits beside its target, clear of the open panel; the target keeps a dashed outline while composing
+  function placeCard() {
+    const card = shadow.getElementById('huddle-composer'); if(!card || !floating()) return;
+    const target = resolveAnchor(anchor!).element, box = ui.querySelector('.panel')?.getBoundingClientRect(), w = card.offsetWidth, h = card.offsetHeight, limit = (box?.width ? box.left : innerWidth) - 12;
+    if(!target?.isConnected) {highlight.hidden = true; Object.assign(card.style,{left:Math.max(12,limit - w)+'px',top:'12px'}); return;}
+    const r = viewportRect(target); let x = r.left + r.width + 12, y = r.top;
+    if(x + w > limit) x = r.left - 12 - w; if(x < 12) {x = Math.min(Math.max(12,r.left),limit - w); y = r.top + r.height + 12;}
+    Object.assign(card.style,{left:Math.max(12,x)+'px',top:Math.min(Math.max(12,y),innerHeight - h - 12)+'px'});
+    highlight.hidden = false; highlight.classList.add('composing'); Object.assign(highlight.style,{left:`${r.left}px`,top:`${r.top}px`,width:`${r.width}px`,height:`${r.height}px`});
+  }
+  function grip(label: string) {const node = action(label,'grip',() => {}); node.disabled = false; node.classList.add('drag-handle','grip'); const dots = el('span',undefined,'dots'); for(let i = 0; i < 6; i++) dots.append(el('i')); node.replaceChildren(el('span','Huddle','word'),dots); return node;}
+  function addPin() {const node = action('Add pinned comment','plus',() => {if(!opened || collapsed) controller.open(); startPin(false);},true,'add'); node.disabled = !session || needsOnboarding(); return node;}
+  function statusDot(status: Thread['status']) {const text = status === 'resolved' ? 'Resolved' : status === 'in_progress' ? 'In progress' : 'Open', dot = el('span',undefined,'status-dot'); dot.dataset.status = status; dot.setAttribute('role','img'); dot.setAttribute('aria-label',text); dot.title = text; return dot;}
+  // generated face per person (no network); hosts may supply real images with avatarUrl
+  function avatar(person: Identity) {
+    const url = settings.avatarUrl?.({id:person.id,name:person.name}); if(url) {const image = el('img',undefined,'avatar'); image.src = url; image.alt = ''; image.referrerPolicy = 'no-referrer'; return image;}
+    let hash = 2166136261; for(const char of person.id || person.name) hash = Math.imul(hash ^ char.charCodeAt(0),16777619) >>> 0;
+    const pick = (list: string[],shift: number) => list[(hash >>> shift) % list.length], ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns,'svg');
+    const part = (tag: string,attrs: Record<string,string | number>) => {const node = document.createElementNS(ns,tag); for(const key in attrs) node.setAttribute(key,String(attrs[key])); svg.append(node);};
+    svg.setAttribute('viewBox','0 0 24 24'); svg.setAttribute('class','avatar'); svg.setAttribute('aria-hidden','true');
+    part('circle',{cx:12,cy:12,r:12,fill:pick(['#d7ebe2','#dde6f5','#efe3d3','#ead9e6','#e4e8d2','#d9e8ee'],0)}); part('path',{d:'M3 24c1-5 4.5-7.5 9-7.5s8 2.5 9 7.5z',fill:pick(['#175f4c','#2f5ea8','#8d4b2a','#6b4aa0','#3f5250'],4)});
+    part('circle',{cx:12,cy:10,r:5,fill:pick(['#f2d0b5','#d9a77f','#a86f4c','#6f4a33','#f5dcc8'],8)}); part('path',{d:pick(['M7 9.5C7 5.5 17 5.5 17 9.5 15 7.5 9 7.5 7 9.5z','M6.6 11C6 4.8 18 4.8 17.4 11 16 7.6 8 7.6 6.6 11z','M7.2 8.4C8.5 5.2 15.5 5.2 16.8 8.4z'],12),fill:pick(['#2b1d14','#5a3a22','#c48a3a','#7a7a7a','#1c2433'],16)});
+    return svg;
   }
   function renderReviewerName(content:HTMLElement,joining:boolean){
     if(!joining)content.append(action('Back to feedback','back',()=>{editingName=false;nameValue='';error='';render();},false,'quiet'));
@@ -338,7 +371,7 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
   }
   async function save() {
     if (busy || !session || needsOnboarding() || !body.trim() || (!anchor && !selected)) return;
-    busy = true; error = ''; const stamp = epoch, sent = body, sentMentions = capability('mentions') ? [...mentionIds] : [],sentColor=capability('commentColors')?color:undefined, format = commentUi.format(), target = anchor, id = selected?.thread.id, savedKey = draftKey, savedStore = store;
+    busy = true; error = ''; const stamp = epoch, sent = body, sentMentions = capability('mentions') ? [...mentionIds] : [],sentColor=undefined, format = commentUi.format(), target = anchor, id = selected?.thread.id, savedKey = draftKey, savedStore = store;
     render();
     try {
       if (!await resolveSession() || stamp !== epoch) return;
@@ -474,7 +507,7 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
     preview.style.top = `${Math.max(12,Math.min(top,innerHeight - height - 12))}px`;
   }
   function geometry() {
-    geometryFrame = 0; if (pinning) renderShields(); // shields follow scrolling while picking
+    geometryFrame = 0; if (pinning) renderShields(); else placeCard(); // shields follow scrolling while picking
     if (needsOnboarding() || !opened || pinning || document.visibilityState === 'hidden') {clearPins(); return;}
     const visible = new Set<string>(), placed: {x:number;y:number}[] = [];
     for (const [i,t] of threads.entries()) {
@@ -491,7 +524,7 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
         pin.addEventListener('pointerenter',() => showPreview(t.id)); pin.addEventListener('pointerleave',deferHidePreview); pin.addEventListener('focus',() => showPreview(t.id)); pin.addEventListener('blur',deferHidePreview);
         pinNodes.set(t.id,pin); pins.append(pin);
       }
-      pin.replaceChildren(icon('bubble'),el('span',String(i+1),'pin-number'));paint(pin,t.color); pin.disabled = busy; pin.classList.toggle('warning',found.state !== 'ok'); pin.classList.toggle('selected',selected?.thread.id === t.id); pin.setAttribute('aria-label',`Open feedback: ${t.anchor.label}`); pin.style.left = `${position.x}px`; pin.style.top = `${position.y}px`;
+      pin.replaceChildren(icon('bubble'),el('span',String(i+1),'pin-number'));pin.disabled = busy; pin.classList.toggle('warning',found.state !== 'ok'); pin.classList.toggle('selected',selected?.thread.id === t.id); pin.setAttribute('aria-label',`Open feedback: ${t.anchor.label}`); pin.style.left = `${position.x}px`; pin.style.top = `${position.y}px`;
     }
     for(const [id,pin] of pinNodes) if(!visible.has(id)) {pin.remove(); pinNodes.delete(id);}
     renderPreview();
@@ -529,6 +562,7 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
   document.addEventListener('visibilitychange',onVisibility,{signal: life.signal});
   window.addEventListener('online',() => {if (active()) void initialize();},{signal: life.signal});
   document.addEventListener('toggle',event => {if (event.composedPath().includes(host) || !(event.target instanceof HTMLElement) || !event.target.matches('[popover]')) return; try {surface.hidePopover(); topLayer();} catch { /* fixed-host fallback */ } scheduleResolution();},{capture: true,signal: life.signal});
+  ui.addEventListener('keydown',event => {if((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f') {const field = shadow.getElementById('huddle-search'); if(field) {event.preventDefault(); field.focus();}}},{signal:life.signal}); // only while focus is inside Huddle: the browser's own find stays available on the page
   const controller: Huddle = {
     open() {if (destroyed) return;if(!opened||collapsed){let focused=document.activeElement;while(focused?.shadowRoot?.activeElement)focused=focused.shadowRoot.activeElement;if(focused instanceof HTMLElement&&focused.getRootNode()!==shadow&&!host.contains(focused)&&!focused.matches('body,html'))opener=focused;} if(opened) {if(collapsed) {collapsed = false;motion=true; render(); (needsOnboarding()?shadow.getElementById('huddle-display-name'):undefined)?.focus();if(!needsOnboarding()||!session)shadow.getElementById('huddle-action-collapse-feedback')?.focus();} return;} let focused = document.activeElement; while(focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement; opener = focused instanceof HTMLElement && focused.getRootNode() !== shadow && !host.contains(focused) ? focused : null; opened = true; collapsed = false;motion=true; topLayer(); render(); (needsOnboarding()?shadow.getElementById('huddle-display-name'):undefined)?.focus();if(!needsOnboarding()||!session)shadow.getElementById('huddle-action-collapse-feedback')?.focus(); void initialize();},
     collapse() {if(destroyed || !opened || pinning || collapsed) return; persistDraft(); hidePreview(); collapsed = true;motion=true; render(); shadow.getElementById('huddle-action-expand-feedback')?.focus();},
