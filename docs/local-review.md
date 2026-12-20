@@ -32,6 +32,8 @@ The shared Transfer feedback → Export tab offers complete JSON/Markdown downlo
 
 Import uses the existing upload → preview → explicit execute/progress/resume workflow, with byte/digest/count/reference validation, environment/origin mapping and provenance. Repeating an acknowledged import does not duplicate its records. Historical authors/mentions/assignees are preserved; local mode has no team directory and cannot map them to live members. Moving feedback to a team store requires deliberate export/import and the destination's authorization. Nothing automatically uploads local feedback or replays it into a team backend.
 
+Local review supports screenshots (default 2 MiB each, `attachmentBytes`), stored as chunks inside the same bounded IndexedDB database. JSON exports reference screenshots; tick **Include screenshot files** to embed them (`huddle.feedback.v3`) so an import elsewhere restores them. See [attachments.md](attachments.md).
+
 ## Team installation
 
 Use `mount({adapter: createHttpAdapter(...), namespace, workspace, environment})` or a custom collaboration adapter. The host owns shared persistence, identity, public/private policy, mutation protection and authorization. The `/local` module and its cryptographic implementation are absent from the team-only core graph. Node hosts retain native cryptography; both modes share the same discussion, validation and portable transfer engine. The generated JSON and HTTP contracts retain their existing shapes.

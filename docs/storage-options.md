@@ -60,6 +60,8 @@ The cursor secret is supplied by host configuration (`HUDDLE_CURSOR_SECRET`, at 
 
 `DocumentBackend.openTransport` accepts any object implementing `DocumentTransport` (`read` with version, `write` with expected version), so other object stores can reuse the engine.
 
+Screenshot attachments never enter the JSON document. A transport can add the optional `blobs` extension; the S3 transport stores immutable `sha256/<digest>` objects beside the document (`blobPrefix`), and the GitHub/git transports commit them to a separate `<branch>-attachments` branch. Without it, attachments report as unavailable. Database stores keep attachment chunks in the `blobs` collection. See [attachments.md](attachments.md).
+
 ## Verification evidence (2026-12-20)
 
 - All three stores pass the shared storage, export and import conformance suites used by SQLite/PostgreSQL/MySQL/MongoDB (`tests/document-stores.test.ts`).
