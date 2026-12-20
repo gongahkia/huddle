@@ -18,6 +18,7 @@ The Atlas example is a small working product with Overview and Settings pages, f
 - **Everyday review** includes several threads on one target, two authors, long replies/history, a mention, assignment, a resolved thread and feedback on another page.
 - **Empty workspace** starts without feedback and supports creating your own page and element comments.
 - **Busy workspace** adds enough threads for list paging; the long discussion and member directory also span pages.
+- **Fresh private workspace** gives this browser tab its own empty workspace, kept across reloads of that tab. Automated flow tests use it so they do not change the shared datasets.
 - **Reviewer** defaults to an anonymous visitor with a generated display name. Expand the **Huddle** dock to see a compact first-visit name prompt by itself. Enter your name or leave it blank to keep the suggested name, then select **Continue** to see feedback. Reload example retains its stable host-issued ID and onboarding acknowledgement. The footer name action opens a separate editor afterward. Alex/Morgan remain useful fixed personas without name onboarding, alongside a guest who can browse the example but is denied review access. **Open a second reviewer** gives another independent host-issued fixture session, even in the same browser profile. These are fictional local personas, not Huddle accounts or production session middleware.
 - **Host capabilities** offers the complete directory/mentions/assignment UI or basic commenting.
 - **Preview size** changes the actual iframe viewport to available desktop width, 390 × 844 or 320 × 720. It does not scale a desktop screenshot. **Open example full-page** also supports normal browser/device inspection.
@@ -39,6 +40,7 @@ Changing reviewer, dataset or capabilities reloads the sample application; chang
 | DOM changes | Rename, hide, remove and restore Delivery notes; check warnings and deliberate reattachment. |
 | Native surfaces/privacy | Preferences dialog, scrolling dialog content and excluded sample-data card. Inputs and excluded content must not be captured. |
 | Failures | Slow reads, failed writes with draft retention and deliberate retry, unavailable service, expiry/recovery and actual offline/online. |
+| Flows, board, journey (full capabilities) | The seeded **Release review walkthrough** flow (Overview → Settings → Billing, where Billing is a full page load), recording a new flow, Add this page/Add pinned step, reorder/remove, Open/Next/Previous step across document loads, Comment on this step, journey removal in the composer, Board filters and keyboard status changes, and **Basic** capabilities hiding all three. |
 | Transfers | Complete JSON/Markdown download, import preview/mappings, explicit execution, progress and retained job recovery. Export a fixture snapshot to supply a valid import file. |
 
 Run the automated playground checks with the ordinary browser suite:

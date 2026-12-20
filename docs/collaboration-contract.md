@@ -15,12 +15,16 @@ Success responses are direct JSON DTOs, without a wrapping envelope, except expo
 | Method and relative path | Request | Success |
 | --- | --- | --- |
 | GET `/session` | Scope query | 200 Session with a host-approved reviewer; denied access is an error |
-| GET `/threads` | Scope + ListQuery | 200 Page<Thread> |
+| GET `/threads` | Scope + ListQuery (optional `flowId` with `flows`) | 200 Page<Thread> |
 | GET `/threads/{id}` | Scope + DetailQuery | 200 Detail |
 | POST `/threads` | Create JSON | 201 Detail |
 | POST `/threads/{id}/replies` | Reply JSON | 200 Detail |
 | PATCH `/threads/{id}` | Update JSON | 200 Detail |
 | GET `/changes` | Scope + optional cursor | 200 ChangePage |
+| GET `/flows` | Scope + optional status/cursor/limit | 200 Page<Flow>; `not_found` without `flows` |
+| POST `/flows` | CreateFlow JSON | 201 FlowDetail |
+| GET `/flows/{id}` | Scope | 200 FlowDetail |
+| PATCH `/flows/{id}` | UpdateFlow JSON | 200 FlowDetail |
 | GET `/directory` | Scope + optional search/cursor | 200 Page<Identity>; absent when unsupported |
 | POST `/exports` | `{scope: ExportScope, format: 'json'|'markdown'}` | 200 streamed download |
 | POST `/imports/uploads` | Scope; application/json byte stream | 201 `{uploadId,digest}` after bounded staging |
@@ -57,7 +61,7 @@ Client network failures map to network, deadline expiry to timeout, and caller c
 
 ## Portable data and transfers
 
-The structural format is [huddle.feedback.v2.schema.json](schema/huddle.feedback.v2.schema.json), generated from `packages/shared/src/portable.ts` using `pnpm exec tsx scripts/feedback-schema.ts`. Regeneration must produce no diff. The parser additionally checks actual counts, duplicate IDs, references, scope membership, thread summaries, HTTP(S) navigation URLs and absence of URL credentials. JSON is the lossless format; Markdown escapes untrusted text and is not an import format.
+The structural format is [huddle.feedback.v3.schema.json](schema/huddle.feedback.v3.schema.json) (accepting v2 and v3 snapshots; see [ADR 0003](decisions/0003-review-contract-v3.md)), generated from `packages/shared/src/portable.ts` using `pnpm exec tsx scripts/feedback-schema.ts`. Regeneration must produce no diff. The parser additionally checks actual counts, duplicate IDs, references, scope membership, thread summaries, HTTP(S) navigation URLs and absence of URL credentials. JSON is the lossless format; Markdown escapes untrusted text and is not an import format.
 
 The machine-readable HTTP schema is [huddle.http.v2.openapi.json](schema/huddle.http.v2.openapi.json), generated with `pnpm exec tsx scripts/http-schema.ts`. Its structural schemas supplement the authorization, at-least-one-update-field, cursor and transactional rules above. Host-specific session/CSRF mechanisms cannot be replaced with a generic client-supplied identity header.
 
@@ -78,3 +82,7 @@ Uninstall detaches browser imports and host routes while preserving data. Storag
 Hosts may opt in with the optional `session.capabilities.commentColors` flag. Create/reply then accept an optional `color` chosen from `green`, `blue`, `violet`, `amber`, `rose` or `slate`. The server validates this capability and palette; arbitrary CSS is rejected. A new thread retains its initial color for its pin, and each reply retains its own color. JSON/Markdown transfers preserve these fields. Existing records without a color use the theme default. The v2 DTO/schema additions are optional for new readers; old strict readers cannot read colored exports. Upgrade the host and browser together before enabling the flag; older hosts without it receive ordinary uncolored writes. Display names and stable reviewer IDs are issued by the host, including for anonymous public review. A generated or self-chosen display name grants no access.
 
 The explicit browser-local adapter implements the same discussion/transfer contract with IndexedDB, through the shared engine. It does not issue host credentials or grant team access. See [local/team modes](local-review.md); moving data to a host remains a deliberate validated import.
+
+## Flows, triage and journeys
+
+The `flows`, `triage` and `journey` capabilities (ADR 0003 part C) add flow records and routes, the `in_progress` status, and bounded journey trails on new threads. Readers without `triage` see `in_progress` as `open`. Change items for flows carry an optional `flowId`. See [flows, triage and journey](flows-triage-journey.md) for the rules and the journey privacy guarantees.

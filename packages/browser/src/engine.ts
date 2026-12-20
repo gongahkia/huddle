@@ -10,6 +10,7 @@ import {excerpt,icon,type Icon} from './ui';
 import {placePin} from './pin-layout';
 import {attachMentions} from './mentions';
 import {createPresentation} from './presentation';
+import {createViews} from './flows';
 export type {HuddleOptions} from './options';
 export type {Anchor,Context as ReviewContext} from '../../shared/src/collaboration';
 export type Huddle = {open(): void; collapse(): void; close(): void; updateContext(context: Partial<Pick<HuddleOptions,'workspace' | 'environment' | 'release'>>): void; destroy(): void};
@@ -62,7 +63,7 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
   ui.className='ui-layer';surface.append(pins,highlight,ui,preview); shadow.append(style,surface); document.documentElement.append(host);
   const call = <T>(run: (signal: AbortSignal) => Promise<T>) => operation(run,AbortSignal.any([life.signal,contextLife.signal]),settings.requestTimeoutMs);
   const active = () => opened && !destroyed && document.visibilityState !== 'hidden';
-  const capability = (name: 'mentions' | 'assignment' | 'directory' | 'commentColors') => !!session?.capabilities[name] && settings.capabilities?.[name] !== false;
+  const capability = (name: 'mentions' | 'assignment' | 'directory' | 'commentColors' | 'flows' | 'triage' | 'journey') => !!session?.capabilities[name] && settings.capabilities?.[name] !== false;
   function topLayer() {try {if(typeof surface.showPopover === 'function') {if(!surface.matches(':popover-open')) surface.showPopover(); return;}} catch { /* use the fixed host when native top-layer entry is unavailable */ } surface.removeAttribute('popover');}
   function notify(value: unknown) {try {settings.onError?.(value instanceof Error ? value : new Error('Review could not complete this action.'));} catch { /* host diagnostics must not break navigation */ }}
   function redact(value: string,field: string) {const result = settings.redact ? settings.redact(value,field) : value; if (typeof result !== 'string') throw new Error('The redaction hook must return a string.'); return result;}
@@ -100,7 +101,7 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
   function link(text: string,href: string) {const node = el('a',text); try {const url = new URL(href); if (['http:','https:'].includes(url.protocol) && !url.username && !url.password) {node.href = url.href; node.target = '_blank'; node.rel = 'noopener noreferrer';}} catch { /* imported URLs remain inert */ } return node;}
   function stopUpdates() {clearTimeout(pollTimer); pollTimer = undefined; subscriptionLife?.abort(); subscriptionLife = undefined; const cleanup = unsubscribe; unsubscribe = undefined; try {cleanup?.();} catch (value) {notify(value);}}
   function invalidate() {stopUpdates(); contextLife.abort(); contextLife = new AbortController(); epoch++; loadSequence++; detailSequence++; memberSequence++; memberLoading = false; polling = false; connecting = false; busy = false; loading = detailLoading = false; transfers.cancel();}
-  function clearPrivate() {assignmentExpanded=false;contextExpanded=false;onboardingStore=undefined;onboarded=false;editingName=false;nameValue='';nameFieldSeen=false;mentionNames.clear();color='green';requests.forget(); updates.forget(); session = undefined; members = []; memberCursor = undefined; memberNext = null; memberSearch = appliedMemberSearch = ''; memberLoaded = false; transfers.reset(); threads = []; selected = undefined; anchor = undefined; body = ''; mentionIds = []; draftContext = undefined; store = undefined; seen = {}; restoredTarget = ''; resolutions.clear(); clearPins(); pinning = false; highlight.hidden = true;}
+  function clearPrivate() {views.reset();views.forget();assignmentExpanded=false;contextExpanded=false;onboardingStore=undefined;onboarded=false;editingName=false;nameValue='';nameFieldSeen=false;mentionNames.clear();color='green';requests.forget(); updates.forget(); session = undefined; members = []; memberCursor = undefined; memberNext = null; memberSearch = appliedMemberSearch = ''; memberLoaded = false; transfers.reset(); threads = []; selected = undefined; anchor = undefined; body = ''; mentionIds = []; draftContext = undefined; store = undefined; seen = {}; restoredTarget = ''; resolutions.clear(); clearPins(); pinning = false; highlight.hidden = true;}
   function setError(value: unknown) {
     if (destroyed || (value instanceof Error && value.name === 'AbortError')) return;
     notify(value); error = isCollaborationError(value) ? value.message : 'Review could not complete this action. Your draft is kept.';
@@ -108,6 +109,11 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
     render();
   }
   const transfers = createTransfers({adapter,scope,parentSignal:() => AbortSignal.any([life.signal,contextLife.signal]),authorized:resolveSession,storage:() => store,render,error:setError,report:notify,updated:() => {void refresh().catch(() => {});},directory:directoryControls,canMapMembers:() => capability('directory') && !!adapter.directory,members:() => members,environments:settings.exportEnvironments,uploadBytes:settings.transferLimits?.uploadBytes,downloadBytes:settings.transferLimits?.downloadBytes,timeoutMs:settings.requestTimeoutMs});
+  let pickStep: ((anchor: Anchor) => void) | undefined, highlightTimer: ReturnType<typeof setTimeout> | undefined;
+  const views = createViews({adapter,scope,call,signal:life.signal,capability,ready:() => !!session,store:() => store,context:() => currentContext,captured:() => {const context = capturedContext(); return {page:context.page,pageUrl:context.pageUrl};},redact,excluded,within:event => pinning || event.composedPath().includes(host),
+    el,button,action,render,expand:() => {if(opened && collapsed) {collapsed = false; render();}},error:setError,notice:text => {notice = text; render();},refresh:() => {void refresh().catch(() => {});},open:thread => {void chooseThread(thread.id,thread);},
+    compose:target => {pageComment(); if(target && anchor) {anchor = capturedAnchor(target); render();} return anchor;},pick:done => {startPin(false); pickStep = done; render();},
+    highlight:element => {const rect = element.getBoundingClientRect(); highlight.hidden = false; Object.assign(highlight.style,{left:`${rect.left}px`,top:`${rect.top}px`,width:`${rect.width}px`,height:`${rect.height}px`}); clearTimeout(highlightTimer); highlightTimer = setTimeout(() => {if(!pinning) highlight.hidden = true;},1600);}});
   function render() {
     if (destroyed) return;
     host.toggleAttribute('data-huddle-open',opened || pinning);
@@ -115,7 +121,7 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
     const focused = shadow.activeElement as HTMLElement | null, focusId = focused?.id || (document.activeElement === document.body || document.activeElement === host ? pendingFocus : undefined);
     const textControl = focused instanceof HTMLTextAreaElement || focused instanceof HTMLInputElement && ['text','search','url','tel'].includes(focused.type), selection = textControl ? {start:focused.selectionStart,end:focused.selectionEnd} : undefined;
     const scroll = shadow.querySelector('.content')?.scrollTop || 0;uiLife.abort();uiLife=new AbortController();uiSignal=AbortSignal.any([life.signal,uiLife.signal]);composerCleanup?.();composerCleanup=undefined;presentation.begin(ui,motion);motion=false;ui.replaceChildren();
-    if (pinning) {clearPins(); const note = el('div',undefined,'pick-note'), message = el('span',notice || (reattach ? 'Click the new target. Escape to cancel.' : 'Click an element to comment. Escape to cancel.')), cancel = button('Cancel',cancelPin); cancel.disabled = false; message.setAttribute('role','status'); note.append(message,cancel); ui.append(note); return;}
+    if (pinning) {clearPins(); const note = el('div',undefined,'pick-note'), message = el('span',notice || (pickStep ? 'Click the element for this flow step. Escape to cancel.' : reattach ? 'Click the new target. Escape to cancel.' : 'Click an element to comment. Escape to cancel.')), cancel = button('Cancel',cancelPin); cancel.disabled = false; message.setAttribute('role','status'); note.append(message,cancel); ui.append(note); return;}
     if(!opened && settings.launcher==='hidden') {clearPins();return;}
     if (!opened || collapsed) {
       const dock=el('aside',undefined,'review-dock');dock.setAttribute('aria-label','Collapsed Huddle feedback');
@@ -165,6 +171,7 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
   function targetBadge(state:Exclude<ResolvedAnchor['state'],'ok'>){const badge=el('span',undefined,'badge target-state');badge.setAttribute('role','img');badge.setAttribute('aria-label',anchorWarnings[state]);badge.title=anchorWarnings[state];badge.append(icon(state==='hidden'?'hidden':'warning'));return badge;}
   function renderList(header: HTMLElement,content: HTMLElement) {
     const actions = el('div',undefined,'row compose-actions'); actions.append(action('Add pinned comment','pin',() => startPin(false),false,'primary'),action('Add page-wide comment','page',pageComment,false)); header.append(actions);
+    views.banner(content); views.tabs(content); if(views.render(content)) return;
     const listHeading = el('div',undefined,'row between list-heading'); listHeading.append(el('h3',allPages ? 'All comments' : 'This page'),el('small',`${threads.length}${nextCursor ? '+' : ''} ${threads.length === 1 ? 'thread' : 'threads'}`)); content.append(listHeading);
     const filters = el('div',undefined,'row filters');
     for (const [label,value,change] of [['All pages',allPages,() => {allPages = !allPages; listCursor = undefined; void refresh().catch(() => {});}],['Show resolved',resolved,() => {resolved = !resolved; listCursor = undefined; void refresh().catch(() => {});}]] as const) {const labelNode = el('label'), check = el('input'); check.type = 'checkbox'; check.checked = value; check.addEventListener('change',change); labelNode.append(check,document.createTextNode(label)); filters.append(labelNode);} content.append(filters);
@@ -172,7 +179,7 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
       const card = button('',() => {void chooseThread(thread.id);},'thread'), title = el('div',undefined,'row between'); card.id = 'huddle-thread-'+encodeURIComponent(thread.id); title.append(el('strong',thread.anchor.label));
       if (unread(thread)) title.append(el('span','New','badge new'));
       const found = resolutions.get(thread.id); if (found && found.state !== 'ok') title.append(targetBadge(found.state));
-      paint(card,thread.color);card.append(title,el('p',excerpt(thread.latestComment?.body || '',180),'thread-excerpt'),el('small',`${thread.latestComment?.author.name || ''} · ${thread.commentCount} ${thread.commentCount === 1 ? 'comment' : 'comments'}`)); if(thread.status === 'resolved') title.append(el('span','Resolved','badge'));
+      paint(card,thread.color);card.append(title,el('p',excerpt(thread.latestComment?.body || (thread.flowId ? 'Flow discussion. No comments yet.' : ''),180),'thread-excerpt'),el('small',`${thread.latestComment ? thread.latestComment.author.name+' · ' : ''}${thread.commentCount} ${thread.commentCount === 1 ? 'comment' : 'comments'}`)); if(thread.status !== 'open') title.append(el('span',thread.status === 'resolved' ? 'Resolved' : 'In progress','badge'));
       if (thread.page !== currentContext.page) card.append(el('p',thread.page,'muted')); content.append(card);
     }
     if (!threads.length) {const empty = el('div',undefined,'empty-state'); empty.append(icon('comment'),el('h3',loading ? 'Loading feedback…' : 'No comments yet'),el('p','Pin a comment to an element, or leave a note about this page.','muted')); content.append(empty);}
@@ -204,9 +211,10 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
         const warning=resolveAnchor(thread.anchor);if(warning.state!=='ok')box.append(el('p',anchorWarnings[warning.state],'muted'));
         actions.append(action('Find on page','locate',()=>{const found=resolveAnchor(thread.anchor);if(found.element&&!excluded(found.element))found.element.scrollIntoView({block:'center',behavior:'instant'});else{notice='Target is unavailable or excluded.';render();}},false),action('Repin comment','pin',()=>startPin(true),false));
       }else box.append(link('Open original page',thread.pageUrl));
-      actions.append(action(thread.status==='open'?'Resolve thread':'Reopen thread',thread.status==='open'?'check':'reopen',()=>{void patch({status:thread.status==='open'?'resolved':'open'});},false));
+      actions.append(action(thread.status!=='resolved'?'Resolve thread':'Reopen thread',thread.status!=='resolved'?'check':'reopen',()=>{void patch({status:thread.status!=='resolved'?'resolved':'open'});},false));
+      if(capability('triage')&&thread.status!=='resolved')actions.append(action(thread.status==='open'?'Start progress':'Stop progress',thread.status==='open'?'locate':'reopen',()=>{void patch({status:thread.status==='open'?'in_progress':'open'});},false));
       if(capability('assignment')&&capability('directory')&&adapter.directory){const assign=action('Assign','assign',()=>{assignmentExpanded=!assignmentExpanded;render();if(assignmentExpanded&&!memberLoaded)void loadDirectory();},false);assign.setAttribute('aria-expanded',String(assignmentExpanded));assign.setAttribute('aria-controls','huddle-assignment');actions.append(assign);}
-      box.append(actions);if(assignmentExpanded&&capability('assignment')&&capability('directory')&&adapter.directory)renderAssignment(box,thread);content.append(box);
+      box.append(actions);views.thread(box,thread);if(assignmentExpanded&&capability('assignment')&&capability('directory')&&adapter.directory)renderAssignment(box,thread);content.append(box);
     }
     for (const comment of selected?.comments.items || []) {const article = el('article');paint(article,comment.color);article.className='comment';article.append(el('h3',comment.author.name),el('p',comment.body)); if (comment.mentions.length) article.append(el('small',`Mentions: ${comment.mentions.map(item => item.name).join(', ')}`)); const time = el('time',new Date(comment.createdAt).toLocaleString()); time.dateTime = comment.createdAt; article.append(time); content.append(article);}
     if(selected){
@@ -216,6 +224,7 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
     const form = el('form'), label = el('label',selected ? 'Reply' : 'Your comment'); label.htmlFor = 'huddle-body'; const textarea = el('textarea'); textarea.id = 'huddle-body'; textarea.maxLength = 3000; textarea.required = true; textarea.value = body; textarea.addEventListener('input',() => {body = textarea.value; persistDraft();},{signal:uiSignal}); form.append(label,textarea);
     if(capability('mentions')&&capability('directory')&&adapter.directory)composerCleanup=attachMentions({textarea,parent:form,selected:mentionIds.map(id=>({id,name:mentionNames.get(id)||members.find(member=>member.id===id)?.name||'Selected member'})),signal:AbortSignal.any([life.signal,contextLife.signal]),search:(query,signal)=>call(inner=>adapter.directory!(scope(),query,AbortSignal.any([inner,signal]))),change:selection=>{mentionIds=selection.map(member=>member.id);mentionNames.clear();for(const member of selection)mentionNames.set(member.id,member.name);persistDraft();},error:value=>{if(isCollaborationError(value)&&['forbidden','unauthenticated'].includes(value.code))setError(value);else notify(value);}});
     if(capability('commentColors')){const palette=el('fieldset',undefined,'color-picker');palette.append(el('legend','Comment color'));for(const value of COMMENT_COLORS){const option=el('label'),radio=el('input');radio.type='radio';radio.name='huddle-comment-color';radio.value=value;radio.checked=color===value;radio.setAttribute('aria-label',value[0].toUpperCase()+value.slice(1));radio.disabled=busy;radio.addEventListener('change',()=>{color=value;store?.write('comment-color',color);persistDraft();},{signal:uiSignal});const swatch=el('span',undefined,'color-swatch');paint(swatch,value);option.title=value[0].toUpperCase()+value.slice(1);option.append(radio,swatch);palette.append(option);}form.append(palette);}
+    if(!selected&&anchor)views.composer(form,anchor);
     const submit = el('button',busy ? 'Saving…' : selected ? 'Post reply' : 'Post comment','primary'); submit.id = 'huddle-submit-comment'; submit.type = 'submit'; submit.disabled = busy; form.append(submit); form.addEventListener('submit',event => {event.preventDefault(); void save();},{signal:uiSignal}); content.append(form);
     if(selected){
       const history = el('details'), summary = el('summary','Thread history'); summary.id = 'huddle-history'; history.open = historyExpanded; history.addEventListener('toggle',() => {if(history.isConnected) historyExpanded = history.open;}); history.append(summary);
@@ -258,7 +267,7 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
       const baseline = await call(signal => adapter.changes(scope(),undefined,signal)); if (stamp !== epoch) return; cursor = baseline.cursor;
       await refresh();
       if (restoredTarget && stamp === epoch) {const id = restoredTarget; restoredTarget = ''; try {const result = await call(signal => adapter.detail(scope(),id,{},signal)); if (stamp === epoch) selected = result;} catch (value) {if (stamp === epoch && isCollaborationError(value) && value.code === 'not_found') {anchor = capturedAnchor(pageAnchor()); notice = 'The original thread is unavailable. Your draft is kept as a page comment.';} else throw value;}}
-      if (stamp === epoch) {pollAttempt = 0; startUpdates();}
+      if (stamp === epoch) {pollAttempt = 0; startUpdates(); void views.resume();}
     } catch (value) {if (stamp === epoch) {setError(value); if (stamp === epoch && (!(isCollaborationError(value)) || ['network','timeout','rate_limited','unavailable'].includes(value.code))) schedulePoll(backoff(value));}}
     finally {if (stamp === epoch) {connecting = false; render();}}
   }
@@ -266,9 +275,10 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
     if (!session || !active() || needsOnboarding()) return;
     const seq = ++loadSequence, stamp = epoch; loading = true; render();
     try {
-      const result = await call(signal => adapter.list(scope(),{page: allPages ? undefined : currentContext.page,status: resolved ? undefined : 'open',cursor: listCursor,limit: 50},signal));
+      // with triage, open and in_progress are both active: list all and hide resolved locally
+      const triage = capability('triage'), result = await call(signal => adapter.list(scope(),{page: allPages ? undefined : currentContext.page,status: resolved || triage ? undefined : 'open',cursor: listCursor,limit: 50},signal));
       if (stamp !== epoch || seq !== loadSequence) return;
-      threads = result.items.slice(0,100); nextCursor = result.nextCursor; error = ''; stale = false;
+      threads = result.items.slice(0,100).filter(item => resolved || item.status !== 'resolved'); nextCursor = result.nextCursor; error = ''; stale = false;
       if (store?.read('baseline') === null) {for (const thread of threads) markRead(thread); store.write('baseline',true);}
     } catch (value) {if (stamp === epoch && seq === loadSequence) {stale = true; setError(value); throw value;}}
     finally {if (stamp === epoch && seq === loadSequence) {loading = false; render();}}
@@ -279,8 +289,8 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
     catch (value) {if (stamp === epoch && seq === detailSequence) {stale = true; setError(value); throw value;}}
     finally {if(stamp === epoch && seq === detailSequence) {detailLoading = false; render();}}
   }
-  async function chooseThread(id: string) {
-    persistDraft(); const thread = threads.find(item => item.id === id); if (!thread) return;
+  async function chooseThread(id: string,known?: Thread) {
+    persistDraft(); const thread = known || threads.find(item => item.id === id); if (!thread) return;
     body = ''; mentionIds = []; anchor = undefined; commentCursor = historyCursor = undefined; assignmentExpanded = historyExpanded = contextExpanded = false; historyEntry = undefined;
     selected = {thread,comments: {items: [],nextCursor: null},history: {items: [],nextCursor: null}}; error = '';
     const draft = store?.read<Draft>(draftKey); if (draft?.threadId === id) {body = draft.body; mentionIds = draft.mentions;}
@@ -318,10 +328,10 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
       if (!await resolveSession() || stamp !== epoch) return;
       const context = target ? (draftContext ||= capturedContext()) : undefined;
       persistDraft();
-      const payload = target ? {...context,anchor: target,body: sent,color:sentColor,mentions: sentMentions} : {body: sent,color:sentColor,mentions: sentMentions};
+      const extras = target ? views.extras(target) : {}, payload = target ? {...context,anchor: target,body: sent,color:sentColor,mentions: sentMentions,...extras} : {body: sent,color:sentColor,mentions: sentMentions};
       const idempotencyKey = requests.idFor({scope: scope(),actor: session!.actor.id,path: target ? 'new' : id,payload});
-      const result = target ? await call(signal => adapter.create(scope(),{...context!,anchor: target,body: sent,color:sentColor,mentions: sentMentions,idempotencyKey},signal)) : await call(signal => adapter.reply(scope(),id!,{body: sent,color:sentColor,mentions: sentMentions,idempotencyKey},signal));
-      if (stamp !== epoch) return; requests.clear();
+      const result = target ? await call(signal => adapter.create(scope(),{...context!,anchor: target,body: sent,color:sentColor,mentions: sentMentions,...extras,idempotencyKey},signal)) : await call(signal => adapter.reply(scope(),id!,{body: sent,color:sentColor,mentions: sentMentions,idempotencyKey},signal));
+      if (stamp !== epoch) return; requests.clear(); if(target) views.saved();
       const saved = savedStore?.read<Draft>(savedKey); if (saved?.body === sent && JSON.stringify(saved.mentions) === JSON.stringify(sentMentions)) savedStore?.remove(savedKey,saved);
       if (draftKey === savedKey && anchor === target && selected?.thread.id === id) {body = remainderAfterSave(body,sent); selected = result; anchor = undefined; if (body.trim()) persistDraft(); else mentionIds = []; markRead(result.thread);}
       notice = 'Comment saved.'; await refresh();
@@ -346,7 +356,7 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
       if (!await resolveSession() || stamp !== epoch) return;
       const result = await call(signal => adapter.changes(scope(),cursor,signal)); if (stamp !== epoch) return;
       if (result.reset) {listCursor = commentCursor = historyCursor = undefined; threads = []; resolutions.clear();}
-      if (result.items.length || result.reset || stale) {await refresh(); if (selected) await loadDetail(selected.thread.id);}
+      if (result.items.length || result.reset || stale) {await refresh(); if (selected) await loadDetail(selected.thread.id); await views.refresh();}
       if (stamp !== epoch) return; cursor = result.cursor; notice = ''; error = ''; pollAttempt = 0; if (result.hasMore) delay = 0;
     } catch (value) {if (stamp === epoch) {setError(value); delay = backoff(value);}}
     finally {if (stamp === epoch) {polling = false; render(); const queued = updateQueued; updateQueued = false; schedulePoll(queued ? 0 : delay);}}
@@ -358,7 +368,7 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
     try {const cleanup = adapter.subscribe(scope(),() => {if (stamp === epoch) schedulePoll(60);},value => {if (stamp !== epoch) return; setError(value); if (stamp === epoch && session) {stopUpdates(); schedulePoll();}},AbortSignal.any([life.signal,contextLife.signal,subscription.signal])); if (stamp !== epoch || subscription.signal.aborted) cleanup(); else unsubscribe = cleanup;}
     catch (value) {setError(value); if (session) schedulePoll();}
   }
-  function cancelPin() {pinning = false; reattach = false; highlight.hidden = true; opened = true; render();}
+  function cancelPin() {pinning = false; reattach = false; pickStep = undefined; highlight.hidden = true; opened = true; render();}
   function startPin(isReattach: boolean) {persistDraft(); pinning = true; reattach = isReattach; error = notice = ''; render();}
   function excluded(element: Element): boolean {
     if (element.closest('[data-huddle-root],[data-feedback-ui],[data-huddle-exclude],input[type=password],textarea')) return true;
@@ -386,8 +396,8 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
     try {
       const rect = element.getBoundingClientRect(), built = capturedAnchor(buildAnchor(element,{quote:selectedQuote(element),x: (event.clientX - rect.left) / Math.max(1,rect.width),y: (event.clientY - rect.top) / Math.max(1,rect.height)}));
       for(let parent = element.parentElement,index = 0; parent && index < 4 && !parent.matches('body,html'); parent = parent.parentElement,index++) {const heading = parent.querySelector('h1,h2,h3,h4,h5,h6'); if(heading && (excluded(heading) || excludedText(heading))) built.context = '';}
-      const update = reattach; notice = ''; cancelPin();
-      if (update) void patch({anchor: built}); else {draftContext = capturedContext(); selected = undefined; anchor = built; body = ''; mentionIds = []; persistDraft(); render(); shadow.getElementById('huddle-body')?.focus();}
+      const update = reattach, step = pickStep; notice = ''; cancelPin();
+      if (step) step(built); else if (update) void patch({anchor: built}); else {draftContext = capturedContext(); selected = undefined; anchor = built; body = ''; mentionIds = []; persistDraft(); render(); shadow.getElementById('huddle-body')?.focus();}
     } catch (value) {cancelPin(); setError(value);}
   }
   function hidePreview() {clearTimeout(previewTimer); previewTimer = undefined; previewId = undefined; previewHovered = false; preview.hidden = true; preview.replaceChildren(); for(const pin of pinNodes.values()) pin.removeAttribute('aria-describedby');}
@@ -451,7 +461,7 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
     const next = getContext(); if (JSON.stringify(next) === JSON.stringify(currentContext)) return;
     const scopeChanged = next.workspace !== currentContext.workspace || next.environment !== currentContext.environment;
     persistDraft(); invalidate(); transfers.reset(); clearPins(); currentContext = next; draftContext = undefined; selected = undefined; anchor = undefined; body = ''; mentionIds = []; threads = []; resolutions.clear(); notice = ''; error = ''; cursor = undefined; listCursor = commentCursor = historyCursor = undefined; restoredTarget = '';
-    if (scopeChanged) clearPrivate(); else setupStorage(); render(); if (active()) void initialize();
+    if (scopeChanged) clearPrivate(); else setupStorage(); views.navigated(); render(); if (active()) void initialize();
   }
   const onVisibility = () => {if (document.visibilityState === 'hidden') {persistDraft(); invalidate(); clearPins(); cancelAnimationFrame(geometryFrame); cancelAnimationFrame(resolveFrame); geometryFrame = resolveFrame = 0;} else {routeChange(); if (active()) void initialize(); scheduleResolution();}};
   const keydown = (event: KeyboardEvent) => {if (event.key === 'Escape') {if (!preview.hidden) {event.preventDefault(); hidePreview();} else if (pinning) {event.preventDefault(); cancelPin();} else if (opened && event.composedPath().includes(host)) {event.preventDefault(); controller.collapse();}}};
@@ -472,5 +482,5 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
     updateContext(context) {if (destroyed) return; validateOptions({...settings,...context}); Object.assign(settings,context); routeChange();},
     destroy() {if (destroyed) return; persistDraft(); destroyed = true;uiLife.abort();composerCleanup?.(); invalidate(); life.abort(); observer.disconnect(); cancelAnimationFrame(geometryFrame); cancelAnimationFrame(resolveFrame); if (history.pushState === push) history.pushState = originalPush; if (history.replaceState === replace) history.replaceState = originalReplace; host.remove(); instances.delete(document); clearPrivate(); ui.replaceChildren(); memory.clear(); if (opened && opener?.isConnected) opener.focus();},
   };
-  instances.set(document,{controller,settings,owner}); topLayer(); render();if(opened)void initialize(); return controller;
+  instances.set(document,{controller,settings,owner}); views.navigated(); topLayer(); render();if(opened)void initialize(); return controller;
 }

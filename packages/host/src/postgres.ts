@@ -1,6 +1,6 @@
 import {randomBytes,randomUUID} from 'node:crypto';
 import {CollaborationError,isCollaborationError,type Scope} from '../../shared/src/collaboration';
-import {assertRemovable,collections,scopedTransaction,type Backend,type Collection,type RecordValue,type Scan,type Transaction} from './backend';
+import {assertRemovable,collections,upgradableSchemas,scopedTransaction,type Backend,type Collection,type RecordValue,type Scan,type Transaction} from './backend';
 import {abortable} from './cancellation';
 import {digest} from './validation';
 
@@ -18,7 +18,7 @@ export type PostgresOptions = {
 };
 type Options = Required<Omit<PostgresOptions,'beforeQuery'>> & Pick<PostgresOptions,'beforeQuery'>;
 type Query = (text: string,values?: unknown[],scope?: Scope) => Promise<PostgresResult>;
-const schemaVersion = '1';
+const schemaVersion = '2';
 function settings(input: PostgresOptions): Options {
   const result = {schema:'huddle',timeoutMs:15000,snapshotTimeoutMs:120000,lockTimeoutMs:1000,...input};
   if (!/^[a-z_][a-z0-9_]{0,62}$/.test(result.schema)) throw new Error('Use a lowercase PostgreSQL schema identifier of at most 63 characters.');
@@ -97,13 +97,14 @@ export async function installPostgres(pool: PostgresPool,input: PostgresOptions 
     await query('SELECT pg_advisory_xact_lock($1::bigint)',[lockId({schema:options.schema,install:true})]);
     await query(`CREATE SCHEMA IF NOT EXISTS "${options.schema}"`);
     await query(`CREATE TABLE IF NOT EXISTS ${table(options.schema,'meta')}(key TEXT PRIMARY KEY,value TEXT NOT NULL)`);
-    const previous = await query(`SELECT value FROM ${table(options.schema,'meta')} WHERE key=$1`,['schema']); if (previous.rows.length && previous.rows[0].value !== schemaVersion) throw new CollaborationError('unavailable','Unsupported PostgreSQL feedback schema version. Run its documented upgrade explicitly.');
+    const previous = await query(`SELECT value FROM ${table(options.schema,'meta')} WHERE key=$1`,['schema']); if (previous.rows.length && previous.rows[0].value !== schemaVersion && !(upgradableSchemas as readonly string[]).includes(String(previous.rows[0].value))) throw new CollaborationError('unavailable','Unsupported PostgreSQL feedback schema version. Run its documented upgrade explicitly.');
     for (const collection of collections) {
       const target = table(options.schema,collection);
       await query(`CREATE TABLE IF NOT EXISTS ${target}(scope_key TEXT COLLATE "C" NOT NULL,workspace TEXT NOT NULL,environment TEXT NOT NULL,id TEXT COLLATE "C" NOT NULL,sort_time TEXT COLLATE "C" NOT NULL,thread_id TEXT COLLATE "C",status TEXT,page TEXT,page_key TEXT COLLATE "C",actor_id TEXT,actor_key TEXT COLLATE "C",expires_at BIGINT,data TEXT NOT NULL,PRIMARY KEY(scope_key,id))`);
       for (const [name,fields] of [['order','sort_time,id'],['thread','thread_id,sort_time,id'],['status','status,sort_time,id'],['page','page_key,sort_time,id'],['actor','actor_key,expires_at']] as const) await query(`CREATE INDEX IF NOT EXISTS "${collection}_${name}" ON ${target}(scope_key,${fields})`);
     }
     for (const [key,value] of [['schema',schemaVersion],['dataset',randomUUID()],['cursor_secret',randomBytes(32).toString('hex')]]) await query(`INSERT INTO ${table(options.schema,'meta')}(key,value) VALUES($1,$2) ON CONFLICT(key) DO NOTHING`,[key,value]);
+    await query(`UPDATE ${table(options.schema,'meta')} SET value=$1 WHERE key=$2`,[schemaVersion,'schema']); // additive upgrade from schema 1
   });
 }
 export class PostgresBackend implements Backend {

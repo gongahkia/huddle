@@ -47,7 +47,7 @@ it('bounds bytes, nesting and records before importing',() => {
   expect(() => parseFeedbackSnapshot(input,{maxBytes: NaN})).toThrow('limits');
 });
 it('keeps the published language-neutral schema synchronized with its validator',async () => {
-  const published = JSON.parse(await readFile('docs/schema/huddle.feedback.v2.schema.json','utf8'));
+  const published = JSON.parse(await readFile('docs/schema/huddle.feedback.v3.schema.json','utf8'));
   expect(published).toEqual(z.toJSONSchema(feedbackSnapshotSchema));
 });
 it('resolves every local reference in the published OpenAPI document, including recursive JSON',async () => {

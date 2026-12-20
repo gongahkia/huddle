@@ -113,3 +113,21 @@ it('fails a partially emitted download instead of appending a successful error d
   const handler = createHostHandler({...options,async api(request,signal) {return Object.assign(await api(request,signal),{async export() {return {filename:'review.json',contentType:'application/json',chunks:(async function*() {try {yield new TextEncoder().encode('{"complete":'); throw new Error('private storage failure');} finally {released = true;}})()};}});}});
   const response = await handler(request('/exports','POST',{scope:{workspace:'team',environments:['preview']},format:'json'})); await expect(response.text()).rejects.toBeDefined(); expect(released).toBe(true);
 });
+it('routes flows, flow-filtered lists and triage through the host handler and browser HTTP helper (ADR 0003 C)',async () => {
+  const caps = {mentions:false,assignment:false,directory:false,flows:true,triage:true}, store = new ReviewStore(backend,async () => ({actor:{id:'host:alex',name:'Alex'},capabilities:caps}));
+  const handler = createHostHandler({...options,api:() => store}), client = createHttpAdapter({basePath:'/api/huddle/v2',fetch:async (url,init) => handler(new Request('http://host.test'+String(url),{...init,headers:{...Object.fromEntries(new Headers(init?.headers)),Origin:'http://host.test','X-Fixture-CSRF':'fixture'}}))}), signal = new AbortController().signal;
+  const created = await client.createFlow!(scope,{idempotencyKey:'flow',name:'Checkout',steps:[1,2,3].map(n => ({page:`/step/${n}`,pageUrl:`https://host.test/step/${n}`,title:`Step ${n}`}))},signal);
+  expect(created.flow.steps).toHaveLength(3);
+  const step = await client.create(scope,{...input(),anchor:{kind:'page',selector:'body',label:'Page',quote:'',x:0,y:0},flowId:created.flow.id,flowStepId:created.flow.steps[1].id},signal);
+  expect((await client.list(scope,{flowId:created.flow.id},signal)).items.map(item => item.id).sort()).toEqual([created.flow.threadId,step.thread.id].sort());
+  const moved = await client.updateFlow!(scope,created.flow.id,{idempotencyKey:'move',expectedVersion:1,status:'in_progress',steps:[...created.flow.steps].reverse()},signal);
+  expect(moved.flow.steps.map(item => item.title)).toEqual(['Step 3','Step 2','Step 1']);
+  expect((await client.listFlows!(scope,{status:'in_progress'},signal)).items.map(item => item.id)).toEqual([created.flow.id]);
+  expect((await client.flow!(scope,created.flow.id,signal)).threads).toHaveLength(2);
+  await client.update(scope,step.thread.id,{idempotencyKey:'start',expectedVersion:1,status:'in_progress'},signal);
+  expect((await client.list(scope,{status:'in_progress'},signal)).items.map(item => item.id)).toEqual([step.thread.id]);
+  expect((await handler(request(`/flows${query}&unknown=1`))).status).toBe(400);
+  expect((await handler(request(`/flows${query}`,'POST',{idempotencyKey:'x',name:'Bad',steps:[{page:'/',pageUrl:'https://host.test/',title:'t',extra:true}]}))).status).toBe(400);
+  const plain = createHostHandler({...options,api:() => ({...new ReviewStore(backend,async () => ({actor:{id:'host:alex',name:'Alex'},capabilities:caps})),session:store.session.bind(store)}) as unknown as HostApi});
+  expect((await plain(request(`/flows${query}`))).status).toBe(404);
+});

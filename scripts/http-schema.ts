@@ -8,7 +8,7 @@ const parameter = (name: string, required = false, schema: unknown = {type: 'str
 const paths: Record<string,Record<string,unknown>> = {};
 function route(method: string,path: string,response: string,status = '200',body?: string,query: string[] = []) {
   const parameters: unknown[] = path === '/exports' ? [] : [parameter('workspace',true),parameter('environment',true)];
-  for (const name of query) parameters.push(parameter(name,false,name === 'limit' ? {type: 'integer',minimum: 1,maximum: 100,default: 50} : name === 'status' ? {type: 'string',enum: ['open','resolved']} : {type: 'string'}));
+  for (const name of query) parameters.push(parameter(name,false,name === 'limit' ? {type: 'integer',minimum: 1,maximum: 100,default: 50} : name === 'status' ? {type: 'string',enum: ['open','in_progress','resolved']} : {type: 'string'}));
   if (path.includes('{id}')) parameters.push({name: 'id',in: 'path',required: true,schema: {type: 'string'}});
   const responses: Record<string,unknown> = {[status]: {description: 'Success',content: response === 'Download' ? {'application/json': {schema: ref('FeedbackSnapshot')},'text/markdown': {schema: {type: 'string'}}} : json(ref(response))}};
   for (const code of ['400','401','403','404','409','413','422','429','500','502','503','504']) responses[code] = {description: 'Typed sanitized failure',content: json(ref('Error'))};
@@ -16,11 +16,15 @@ function route(method: string,path: string,response: string,status = '200',body?
   (paths[path] ||= {})[method] = {operationId: `${method}${path.replace(/[^a-zA-Z]/g,'_')}`,parameters,...(requestBody ? {requestBody} : {}),responses};
 }
 route('get','/session','Session');
-route('get','/threads','ThreadPage','200',undefined,['page','status','cursor','limit']);
+route('get','/threads','ThreadPage','200',undefined,['page','status','flowId','cursor','limit']);
 route('get','/threads/{id}','Detail','200',undefined,['commentsCursor','historyCursor','limit']);
 route('post','/threads','Detail','201','Create');
 route('post','/threads/{id}/replies','Detail','200','Reply');
 route('patch','/threads/{id}','Detail','200','Update');
+route('get','/flows','FlowPage','200',undefined,['status','cursor','limit']);
+route('post','/flows','FlowDetail','201','CreateFlow');
+route('get','/flows/{id}','FlowDetail');
+route('patch','/flows/{id}','FlowDetail','200','UpdateFlow');
 route('get','/changes','ChangePage','200',undefined,['cursor']);
 route('get','/directory','Directory','200',undefined,['search','cursor']);
 route('post','/exports','Download','200','Export');
