@@ -37,7 +37,7 @@ export function commentConformance(name: string,fixture: () => Promise<StorageFi
     });
     it('stores markdown-lite on create and reply only when the host enables rich text',async () => {
       const saved = await as(alex).create(scope,input({body: '- item',format: 'markdown-lite'}),signal()); expect(saved.comments.items[0].format).toBe('markdown-lite');
-      const reply = await as(alex).reply(scope,saved.thread.id,{idempotencyKey: 'plain',body: 'plain reply',format: 'plain'},signal()); expect(reply.comments.items[1].format).toBeUndefined();
+      const reply = await as(alex).reply(scope,saved.thread.id,{idempotencyKey: 'plain',body: 'plain reply',format: 'plain'},signal()); const plain = reply.comments.items.find(item => item.body === 'plain reply'); expect(plain).toBeDefined(); expect(plain!.format).toBeUndefined(); // not by position: both can share a millisecond
       await expect(as(alex,{}).create(scope,input({format: 'markdown-lite'}),signal())).rejects.toMatchObject({code: 'validation'});
     });
     it('deletes as an auditable tombstone that exports and cannot be changed again',async () => {
