@@ -103,7 +103,7 @@ Each feature is off unless the host session declares its capability; without it 
 
 ### Activity notifications
 
-`new ReviewStore(backend, authorize, directory, {onActivity, onActivityError})` calls `onActivity(event)` after each mutation commits: `created`, `replied`, `mentioned` (new mentions on create/reply/edit), `assigned`, `status`, `edited` and `deleted`. Recipients are host identities derived from the thread creator, assignee, comment author or mentions, excluding the actor. Idempotent replays and rolled-back transactions emit nothing. The store awaits the hook before responding, so hosts should enqueue slow delivery. A throwing hook is passed to `onActivityError` (default `console.error`) and never rolls back feedback. Huddle sends nothing itself.
+`new ReviewStore(backend, authorize, directory, {onActivity, onActivityError})` calls `onActivity(event, context)` after each mutation commits; `await context.thread()` reads the committed thread and its latest 50 comments, and `@huddle/host/notify` has [ready-made handlers](notifications.md): `created`, `replied`, `mentioned` (new mentions on create/reply/edit), `assigned`, `status`, `edited` and `deleted`. Recipients are host identities derived from the thread creator, assignee, comment author or mentions, excluding the actor. Idempotent replays and rolled-back transactions emit nothing. The store awaits the hook before responding, so hosts should enqueue slow delivery. A throwing hook is passed to `onActivityError` (default `console.error`) and never rolls back feedback. Huddle sends nothing itself.
 
 ## Flows, triage and journeys
 

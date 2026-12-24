@@ -1,10 +1,10 @@
 {
   "name": "@huddle/host",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=24.21.0 <25"
+    "node": ">=22.13"
   },
   "bin": {
     "huddle": "./dist/cli.js"
@@ -60,6 +60,14 @@
     "./git": {
       "types": "./dist/git.d.ts",
       "import": "./dist/git.js"
+    },
+    "./open": {
+      "types": "./dist/open.d.ts",
+      "import": "./dist/open.js"
+    },
+    "./notify": {
+      "types": "./dist/notify.d.ts",
+      "import": "./dist/notify.js"
     }
   },
   "peerDependencies": {

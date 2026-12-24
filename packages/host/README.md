@@ -2,9 +2,9 @@
 
 This private server-side package implements the host-backed design. It does not deploy a Huddle service or create Huddle accounts. Your application supplies its access policy, stable reviewer identities, CSRF protection and API execution. Both open review without interactive login and existing authenticated review use the same callback; no Huddle accounts are required. It is separate from the browser package and must never be imported into client code.
 
-Current implementation: SQLite, PostgreSQL, MySQL and MongoDB core collaboration storage, plus S3-compatible bucket, GitHub branch and git-remote document stores (`@huddle/host/s3`, `@huddle/host/git`). Run `npx huddle init` to compare the options and generate server wiring; see [choosing team feedback storage](./dist/docs/storage-options.md). The S3 and GitHub stores are verified against protocol simulations only. Core HTTP bridges pass all twelve Next.js/Express/Fastify/database wiring combinations using real private archives, including restart persistence and uninstall/data retention. Positive transfers and sixteen ordered database portability pairs now pass; full browser/resource and Pronto hosted acceptance remain pending. See [host transfers](./dist/docs/host-transfers.md) for deliberate execute/resume, bounds and cleanup. See [the HTTP integration foundation](./dist/docs/host-http.md) for the verified subset. Consult the repository implementation plan and progress record before deployment.
+Current implementation: SQLite, PostgreSQL, MySQL and MongoDB core collaboration storage, plus S3-compatible bucket, GitHub branch and git-remote document stores (`@huddle/host/s3`, `@huddle/host/git`). After installing this package, run `npx huddle init` to compare the options and generate server wiring; see [choosing team feedback storage](./dist/docs/storage-options.md). The S3 and GitHub stores are verified against protocol simulations only. Core HTTP bridges pass all twelve Next.js/Express/Fastify/database wiring combinations using real private archives, including restart persistence and uninstall/data retention. Positive transfers and sixteen ordered database portability pairs now pass; full browser/resource and Pronto hosted acceptance remain pending. See [host transfers](./dist/docs/host-transfers.md) for deliberate execute/resume, bounds and cleanup. See [the HTTP integration foundation](./dist/docs/host-http.md) for the verified subset. Consult the repository implementation plan and progress record before deployment.
 
-Build the repository and pack this package with `pnpm --dir packages/host pack --pack-destination ../../output/packages`. It requires Node 24.21.0 and includes compiled JavaScript and bundled declarations. Nothing is published to a registry.
+Build the repository and pack this package with `pnpm --dir packages/host pack --pack-destination ../../output/packages`. It requires Node 22.13 or later and includes compiled JavaScript and bundled declarations. Nothing is published to a registry.
 
 ```ts
 import {ReviewStore} from '@huddle/host';
@@ -36,6 +36,10 @@ Indexes cover scoped list ordering, status/page filtering, comment/history order
 `backend.close()` cancels owned work and active snapshots. SQLite closes its owned connection; PostgreSQL/MySQL release checked-out connections and leave the host pool open; MongoDB ends its sessions and leaves the host client open. Package removal leaves all tables and feedback intact. Storage deletion is a separate explicit host decision after a complete verified export; no uninstall hook deletes data.
 
 ## Open or authenticated review
+
+For open review, use the ready-made pair: `openReview({origin, workspace, environments})` from `@huddle/host/open` supplies `authorize` and `verifyMutation`, and `createOpenOptions({namespace, workspace, environment})` from `@huddle/browser/open` configures the widget. `npx huddle init --access open` generates both. Each browser keeps a random secret; the reviewer ID is its hash, so one visitor cannot post as another without that secret. Clearing site data creates a new reviewer. Everyone who can reach the site can read and write that workspace, so do not use it for confidential feedback.
+
+For your own login, `npx huddle init --access app` leaves `authorize` for you to connect and refuses every request until you do.
 
 `ReviewStore` does not require a login provider or user table. Its authorization callback returns a stable `{id, name}` and capabilities for each allowed scope. For internal review, resolve the existing application session and membership. For open UAT, resolve a host-issued anonymous visitor cookie/session instead, issue a different opaque ID for each visitor and permit only the explicitly public workspace/environment. The host can create that identity automatically without an account form. Pronto reuses its existing view chooser for this purpose.
 
@@ -108,4 +112,6 @@ const store = new ReviewStore(backend, authorize, directory, {
 });
 ```
 
-The hook is awaited before the response is sent; enqueue email, chat or in-app delivery rather than sending inline. Huddle never sends notifications itself. Search currently scans every store (at most 2,000 threads per request, resumed by cursor); no database text index is used yet.
+For Slack, Discord, JSON webhooks and GitHub Issues, use `@huddle/host/notify`; see [notifications](./dist/docs/notifications.md). To let a coding agent read and resolve feedback, see [agents](./dist/docs/agents.md).
+
+The hook is awaited before the response is sent; enqueue email, chat or in-app delivery rather than sending inline. Huddle sends nothing unless you configure a handler. Search currently scans every store (at most 2,000 threads per request, resumed by cursor); no database text index is used yet.

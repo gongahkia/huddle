@@ -52,7 +52,7 @@ export function commentConformance(name: string,fixture: () => Promise<StorageFi
       const reply = await store.reply(scope,saved.thread.id,{idempotencyKey: 'after',body: 'Still discussable'},signal()); expect(reply.thread.commentCount).toBe(2);
       const exported = parseFeedbackSnapshot(await downloadText(await store.export({workspace: scope.workspace,environments: [scope.environment]},'json',signal())));
       expect(exported.comments.find(item => item.id === comment.id)).toMatchObject({body: '',deletedAt: tomb.deletedAt}); expect(exported.comments.every(item => item.reactions === undefined)).toBe(true);
-      const markdown = await downloadText(await store.export({workspace: scope.workspace,environments: [scope.environment]},'markdown',signal())); expect(markdown).toContain('Deleted: '); // prior text remains auditable in the exported history
+      const markdown = await downloadText(await store.export({workspace: scope.workspace,environments: [scope.environment]},'markdown',signal())); expect(markdown).toContain('Deleted: '); expect(markdown).not.toContain('Secret typo'); // prior text stays in the JSON history, not in a readable handoff
     });
     it('toggles one reaction per actor and emoji and aggregates them for the reader',async () => {
       const store = as(alex), peer = as(morgan), saved = await store.create(scope,input(),signal()), id = saved.comments.items[0].id;

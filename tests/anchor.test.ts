@@ -32,3 +32,7 @@ describe('portable anchors', () => {
   expect(resolveAnchor(a).element).toBe(document.querySelector('canvas')); expect(resolveAnchor({...a, selector: 'body'}).element).toBe(document.body);
  });
 });
+it('reads a srcdoc frame even when its unused src fallback is on another origin',async () => {
+  const {frameDocument} = await import('../packages/browser/src/anchor'), frame = document.createElement('iframe'); document.body.append(frame); const inner = frame.contentDocument;
+  frame.setAttribute('src','https://other.example/fallback'); expect(frameDocument(frame)).toBeNull(); frame.setAttribute('srcdoc','<h1>Hi</h1>'); expect(frameDocument(frame)).not.toBeNull(); expect(inner).not.toBeNull();
+});

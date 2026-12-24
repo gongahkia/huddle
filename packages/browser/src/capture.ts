@@ -1,4 +1,5 @@
 import type {AttachmentRef} from '../../shared/src/collaboration';
+import {frameDocument} from './anchor';
 // Lazily loaded screenshot capture (ADR 0003). Only encoded pixels leave this module; no DOM, text or URLs are uploaded.
 export type Shot = {blob: Blob; width: number; height: number; contentType: AttachmentRef['contentType']; capture: NonNullable<AttachmentRef['capture']>};
 export type CaptureOptions = {
@@ -69,7 +70,7 @@ async function cloneNode(node: Node,options: CaptureOptions,depth: number): Prom
     const img = document.createElement('img'); for (const {name,value} of el.attributes) if (!['src','srcset','sizes','poster','style'].includes(name)) img.setAttribute(name,value); img.setAttribute('src',src); restyle(img,el,`width:${r.width}px;height:${r.height}px`); return img;
   }
   if (tag === 'iframe' || tag === 'frame') {
-    let inner: Document | null = null; try {inner = (el as HTMLIFrameElement).contentDocument;} catch { /* cross-origin */ }
+    const inner = frameDocument(el as HTMLIFrameElement);
     if (!inner?.documentElement || depth >= 2 || !r.width || !r.height) return block(el,'Embedded content');
     const canvas = await render(inner,{x: 0,y: 0,width: inner.documentElement.clientWidth,height: inner.documentElement.clientHeight},options,depth + 1), img = document.createElement('img');
     img.setAttribute('src',canvas.toDataURL()); img.setAttribute('class',el.getAttribute('class') || ''); restyle(img,el,`width:${r.width}px;height:${r.height}px;border:${getComputedStyle(el).border}`); return img;
