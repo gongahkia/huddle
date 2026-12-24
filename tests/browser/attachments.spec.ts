@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {expect,test,type Page} from '@playwright/test';
+import {png} from '../fixtures/images';
 // ADR 0003 part B in the playground: frame/shadow/region pins and screenshot attachments through the real SDK and HTTP host.
 const origin = `http://localhost:${process.env.HUDDLE_BROWSER_FIXTURE_PORT || 4326}`, examples = `http://localhost:${process.env.EXAMPLES_PORT || 4321}`;
 async function open(page: Page,path = 'embeds',scenario = 'populated') {
@@ -53,7 +54,7 @@ test('page renders and attached images are previewed, removable, uploaded with t
   await page.mouse.move(200,150); await page.mouse.down(); await page.mouse.move(600,450,{steps: 4}); await page.mouse.up(); await expect(overlay).toHaveCount(0);
   await expect(page.getByRole('button',{name: /^View Screenshot 1 \(\d+ × \d+ · page render\)$/})).toBeVisible({timeout: 15000});
   await expect(page.getByRole('button',{name: 'Exact capture',exact: true})).toHaveCount(0); // removed from the widget: users attach or paste their own image instead
-  await page.getByRole('button',{name: 'Add screenshot or image',exact: true}).click(); const chooser = page.waitForEvent('filechooser'); await page.getByRole('button',{name: 'Attach image',exact: true}).click(); await (await chooser).setFiles({name: 'attached.png',mimeType: 'image/png',buffer: await page.screenshot()});
+  await page.getByRole('button',{name: 'Add screenshot or image',exact: true}).click(); const chooser = page.waitForEvent('filechooser'); await page.getByRole('button',{name: 'Attach image',exact: true}).click(); await (await chooser).setFiles({name: 'attached.png',mimeType: 'image/png',buffer: Buffer.from(png(1280,720))}); // not page.screenshot(): Playwright's own injected style trips the page CSP in WebKit
   await expect(page.getByRole('button',{name: /^View Screenshot 2 \(\d+ × \d+\)$/})).toBeVisible({timeout: 15000}); expect(await page.evaluate(() => (Reflect.get(window,'displayCalls') as () => number)())).toBe(0);
   const uploads: {status: number; body: {id: string; capture?: {method: string}}}[] = []; page.on('response',async response => {if (response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/playground/v2/attachments') uploads.push({status: response.status(),body: await response.json()});});
   await page.getByLabel('Your comment',{exact: true}).fill(`Screenshots ${browserName} ${Date.now()}`); const request = posted(page); await page.getByRole('button',{name: 'Post comment',exact: true}).click();

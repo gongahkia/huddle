@@ -52,17 +52,21 @@ export function pathOf(el: Element, top: Window = window): {frames?: string[]; s
   }
   return {...(frames.length ? {frames} : {}), ...(shadowHosts.length ? {shadowHosts} : {})};
 }
+// The document inside a frame, or null. WebKit reports a page error for every cross-origin contentDocument read, so rule those out by address first.
+export function frameDocument(frame: HTMLIFrameElement): Document | null {
+  try {const src = frame.srcdoc ? '' : frame.getAttribute('src'), url = new URL(src || 'about:blank', frame.baseURI); return /^https?:$/.test(url.protocol) && url.origin !== location.origin ? null : frame.contentDocument;} catch {return null;}
+}
 export function scopeFor(anchor: Pick<Anchor, 'frames' | 'shadowHosts'>, doc: Document = document): Document | ShadowRoot | null {
   let root: Document | ShadowRoot = doc;
   const one = (selector: string) => {try {const all = root.querySelectorAll(selector); return all.length === 1 ? all[0] : null;} catch {return null;}};
-  for (const selector of anchor.frames || []) {const frame = one(selector); let inner: Document | null = null; try {inner = frame && /^i?frame$/i.test(frame.tagName) ? (frame as HTMLIFrameElement).contentDocument : null;} catch { /* cross-origin */ } if (!inner) return null; root = inner;}
+  for (const selector of anchor.frames || []) {const frame = one(selector); const inner: Document | null = frame && /^i?frame$/i.test(frame.tagName) ? frameDocument(frame as HTMLIFrameElement) : null; if (!inner) return null; root = inner;}
   for (const selector of anchor.shadowHosts || []) {const host = one(selector); if (!host?.shadowRoot) return null; root = host.shadowRoot;}
   return root;
 }
 // Elements Huddle cannot look inside: canvas/media, cross-origin frames and likely closed shadow hosts get region pins.
 export function opaque(el: Element): boolean {
   if (/^(canvas|video|embed|object)$/i.test(el.tagName)) return true;
-  if (/^i?frame$/i.test(el.tagName)) {try {return !(el as HTMLIFrameElement).contentDocument;} catch {return true;}}
+  if (/^i?frame$/i.test(el.tagName)) return !frameDocument(el as HTMLIFrameElement);
   return el.tagName.includes('-') && !el.shadowRoot && !el.childElementCount && el.getBoundingClientRect().width > 0; // heuristic: closed shadow roots are not observable
 }
 export function regionAnchor(el: Element, rect: {x: number; y: number; width: number; height: number}, top: Window = window): Anchor | null {
@@ -82,7 +86,7 @@ export function viewportRect(el: Element, top: Window = window) {
 }
 export function sameOriginFrames(doc: Document, depth = 0): Window[] {
   const result: Window[] = []; if (depth > 4) return result;
-  for (const frame of doc.querySelectorAll('iframe,frame')) {try {const inner = (frame as HTMLIFrameElement).contentDocument; if (inner?.defaultView) result.push(inner.defaultView, ...sameOriginFrames(inner, depth + 1));} catch { /* cross-origin */ }}
+  for (const frame of doc.querySelectorAll('iframe,frame')) {const inner = frameDocument(frame as HTMLIFrameElement); if (inner?.defaultView) result.push(inner.defaultView, ...sameOriginFrames(inner, depth + 1));}
   return result;
 }
 export function buildAnchor(el: Element, details: {quote?: string; x: number; y: number}): Anchor {

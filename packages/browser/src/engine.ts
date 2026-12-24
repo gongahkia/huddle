@@ -113,7 +113,7 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
     if (isCollaborationError(value) && ['unauthenticated','forbidden'].includes(value.code)) {persistDraft(); invalidate(); clearPrivate(); notice = 'Review access is unavailable. Sign in through this application or contact your team.';}
     render();
   }
-  let transfers: ReturnType<typeof createTransfers> | undefined, transfersLoading = false;
+  let transfers: ReturnType<typeof createTransfers> | undefined, transfersLoading = false, pinAfterName = false, noticeUntil = 0;
   const transferHost: Parameters<typeof createTransfers>[0] = ({adapter,scope,parentSignal:() => AbortSignal.any([life.signal,contextLife.signal]),authorized:resolveSession,storage:() => store,render,error:setError,report:notify,updated:() => {void refresh().catch(() => {});},directory:directoryControls,canMapMembers:() => capability('directory') && !!adapter.directory,attachments:() => attaching(),members:() => members,environments:settings.exportEnvironments,uploadBytes:settings.transferLimits?.uploadBytes,downloadBytes:settings.transferLimits?.downloadBytes,timeoutMs:settings.requestTimeoutMs});
   const shots = createAttachments({adapter,scope,call,layer:surface,hide:hidden => {host.style.visibility = hidden ? 'hidden' : '';},skip:node => node === host || node.matches('[data-huddle-root]'),mask:node => {try {return node.matches('[data-huddle-exclude],[data-feedback-ui],input[type=password]') || !!settings.excludeElement?.(node);} catch {return true;}},render,focus:id => shadow.getElementById(id)?.focus(),error:setError,signal:life.signal});
   const attaching = () => capability('attachments') && !!adapter.uploadAttachment && !!adapter.attachment;
@@ -298,7 +298,7 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
     highlight.hidden = false; highlight.classList.add('composing'); Object.assign(highlight.style,{left:`${r.left}px`,top:`${r.top}px`,width:`${r.width}px`,height:`${r.height}px`});
   }
   function grip(label: string) {const node = action(label,'close',() => {}); node.disabled = false; node.classList.add('drag-handle','grip'); const dots = el('span',undefined,'dots'); for(let i = 0; i < 6; i++) dots.append(el('i')); node.replaceChildren(el('span','Huddle','word'),dots); return node;}
-  function addPin() {const node = action('Add pinned comment','plus',() => {if(!opened || collapsed) controller.open(); if(!needsOnboarding()) startPin(false);},true,'add'); node.disabled = !session; return node;} // first visit: + opens the name prompt
+  function addPin() {const node = action('Add pinned comment','plus',() => {if(!opened || collapsed) controller.open(); if(needsOnboarding()) pinAfterName = true; else startPin(false);},true,'add'); node.disabled = !session; return node;} // first visit: + asks for a name, then picks
   function statusDot(status: Thread['status']) {const text = status === 'resolved' ? 'Resolved' : status === 'in_progress' ? 'In progress' : 'Open', dot = el('span',undefined,'status-dot'); dot.dataset.status = status; dot.setAttribute('role','img'); dot.setAttribute('aria-label',text); dot.title = text; return dot;}
   // generated face per person (no network); hosts may supply real images with avatarUrl
   function avatar(person: Identity) {
@@ -326,7 +326,7 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
       if(!await resolveSession()||stamp!==epoch||session?.actor.id!==actor)return;
       if(!joining||value.trim()){await call(signal=>settings.onDisplayNameChange!(value.trim(),signal));if(stamp!==epoch||!await resolveSession()||session?.actor.id!==actor)return;}
       if(joining){onboardingStore?.write('complete',true);onboarded=true;nameFieldSeen=false;}
-      editingName=false;scopeExpanded=false;nameValue='';busy=false;await initialize();shadow.getElementById('huddle-action-add-pinned-comment')?.focus();
+      editingName=false;scopeExpanded=false;nameValue='';busy=false;await initialize();if(joining&&pinAfterName&&stamp===epoch&&session&&!body)startPin(false);else shadow.getElementById('huddle-action-add-pinned-comment')?.focus();pinAfterName=false;
     }catch(value){if(stamp===epoch)setError(value);}finally{if(stamp===epoch){busy=false;render();}}
   }
   async function resolveSession(): Promise<boolean> {
@@ -412,7 +412,7 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
       if (stamp !== epoch) return; requests.clear(); if (attachmentIds) shots.clear(); if(target) views?.saved();
       const saved = savedStore?.read<Draft>(savedKey); if (saved?.body === sent && JSON.stringify(saved.mentions) === JSON.stringify(sentMentions)) savedStore?.remove(savedKey,saved);
       if (draftKey === savedKey && anchor === target && selected?.thread.id === id) {body = remainderAfterSave(body,sent); selected = result; anchor = undefined; if (body.trim()) persistDraft(); else mentionIds = []; markRead(result.thread);}
-      notice = 'Comment saved.'; await refresh();
+      notice = 'Comment saved.'; noticeUntil = Date.now() + 4000; await refresh();
     } catch (value) {if (stamp === epoch) {persistDraft(); setError(value);}}
     finally {if (stamp === epoch) {busy = false; render();}}
   }
@@ -435,7 +435,8 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
       const result = await call(signal => adapter.changes(scope(),cursor,signal)); if (stamp !== epoch) return;
       if (result.reset) {listCursor = commentCursor = historyCursor = undefined; threads = []; resolutions.clear();}
       if (result.items.length || result.reset || stale) {await refresh(); if (selected) await loadDetail(selected.thread.id); await views?.refresh();}
-      if (stamp !== epoch) return; cursor = result.cursor; notice = ''; error = ''; pollAttempt = 0; if (result.hasMore) delay = 0;
+      if (stamp !== epoch) return; cursor = result.cursor; if (Date.now() >= noticeUntil) notice = ''; error = ''; // the save's own change event polls at once and must not wipe its confirmation
+      pollAttempt = 0; if (result.hasMore) delay = 0;
     } catch (value) {if (stamp === epoch) {setError(value); delay = backoff(value);}}
     finally {if (stamp === epoch) {polling = false; render(); const queued = updateQueued; updateQueued = false; schedulePoll(queued ? 0 : delay);}}
   }
@@ -544,8 +545,9 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
       const rect = found.element.getBoundingClientRect(); if (!rect.width || !rect.height) continue;
       const frameWindow = found.element.ownerDocument.defaultView; if (frameWindow && frameWindow !== window && !watched.has(frameWindow)) {watched.add(frameWindow); frameWindow.addEventListener('scroll',scheduleGeometry,{signal: life.signal,capture: true,passive: true});}
       const box = viewportRect(found.element), x = box.left + box.width * (t.anchor.x + (t.anchor.region?.width || 0) / 2), y = box.top + box.height * (t.anchor.y + (t.anchor.region?.height || 0) / 2);
+      const above = t.anchor.kind === 'element' && box.height <= 64; // small targets: badge sits on top of them, so text stays readable and controls clickable
       if (y < Math.max(0,box.clip.top) || y > Math.min(innerHeight,box.clip.bottom) || x < Math.max(0,box.clip.left) || x > Math.min(innerWidth,box.clip.right)) continue;
-      const position = placePin({x,y},placed,{width:innerWidth,height:innerHeight}); placed.push(position);
+      const position = placePin(above ? {x,y:box.top - 12} : {x,y},placed,{width:innerWidth,height:innerHeight}); placed.push(position);
       visible.add(t.id); let pin = pinNodes.get(t.id);
       if(!pin) {
         pin = button('',() => {void chooseThread(t.id);},'pin'); pin.id = 'huddle-pin-'+encodeURIComponent(t.id);
@@ -585,6 +587,7 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
   history.pushState = push; history.replaceState = replace;
   window.addEventListener('pointermove',pointer,{signal: life.signal,passive: true}); window.addEventListener('click',click,{signal: life.signal,capture: true}); window.addEventListener('pointerdown',down,{signal: life.signal,capture: true});
   window.addEventListener('load',event => {if (event.target instanceof Element && /^i?frame$/i.test(event.target.tagName)) scheduleResolution();},{signal: life.signal,capture: true});
+  for(const type of ['keydown','keypress','keyup'] as const) host.addEventListener(type,event => {if(event.key !== 'Escape' && event.key !== 'Tab') event.stopPropagation();},{signal:life.signal}); // typing a comment must not trigger the site's own shortcuts
   window.addEventListener('keydown',keydown,{signal: life.signal}); window.addEventListener('scroll',scheduleGeometry,{signal: life.signal,capture: true,passive: true});
   window.addEventListener('resize',scheduleResolution,{signal: life.signal}); window.addEventListener('popstate',routeChange,{signal: life.signal}); window.addEventListener('hashchange',routeChange,{signal: life.signal});
   document.addEventListener('visibilitychange',onVisibility,{signal: life.signal});
@@ -593,7 +596,7 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
   ui.addEventListener('keydown',event => {if((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f') {const field = shadow.getElementById('huddle-search'); if(field) {event.preventDefault(); field.focus();}}},{signal:life.signal}); // only while focus is inside Huddle: the browser's own find stays available on the page
   const controller: Huddle = {
     open() {if (destroyed) return;if(!opened||collapsed){let focused=document.activeElement;while(focused?.shadowRoot?.activeElement)focused=focused.shadowRoot.activeElement;if(focused instanceof HTMLElement&&focused.getRootNode()!==shadow&&!host.contains(focused)&&!focused.matches('body,html'))opener=focused;} if(opened) {if(collapsed) {collapsed = false;motion=true; render(); (needsOnboarding()?shadow.getElementById('huddle-display-name'):undefined)?.focus();if(!needsOnboarding()||!session)shadow.getElementById('huddle-action-collapse-feedback')?.focus();} return;} let focused = document.activeElement; while(focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement; opener = focused instanceof HTMLElement && focused.getRootNode() !== shadow && !host.contains(focused) ? focused : null; opened = true; collapsed = false;motion=true; topLayer(); render(); (needsOnboarding()?shadow.getElementById('huddle-display-name'):undefined)?.focus();if(!needsOnboarding()||!session)shadow.getElementById('huddle-action-collapse-feedback')?.focus(); void initialize();},
-    collapse() {if(destroyed || !opened || pinning || collapsed) return; persistDraft(); hidePreview(); collapsed = true;motion=true; render(); shadow.getElementById('huddle-action-expand-feedback')?.focus();},
+    collapse() {if(destroyed || !opened || pinning || collapsed) return; pinAfterName = false; persistDraft(); hidePreview(); collapsed = true;motion=true; render(); shadow.getElementById('huddle-action-expand-feedback')?.focus();},
     close() {if (destroyed) return; persistDraft(); invalidate(); clearPrivate(); cursor = undefined; listCursor = commentCursor = historyCursor = undefined; opened = false; collapsed = false; pinning = false; highlight.hidden = true; render(); if (opener?.isConnected) opener.focus(); else shadow.getElementById('huddle-action-expand-feedback')?.focus();},
     updateContext(context) {if (destroyed) return; validateOptions({...settings,...context}); Object.assign(settings,context); routeChange();},
     destroy() {if (destroyed) return; persistDraft(); destroyed = true; shots.destroy();uiLife.abort();composerCleanup?.(); invalidate(); life.abort(); observer.disconnect(); cancelAnimationFrame(geometryFrame); cancelAnimationFrame(resolveFrame); if (history.pushState === push) history.pushState = originalPush; if (history.replaceState === replace) history.replaceState = originalReplace; host.remove(); instances.delete(document); clearPrivate(); ui.replaceChildren(); memory.clear(); if (opened && opener?.isConnected) opener.focus();},

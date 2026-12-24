@@ -91,3 +91,7 @@ it('accepts huddle.feedback.v3 exports that carry flows and rejects flows mislab
   exported.mockImplementation(send({...data,counts:{...data.counts,flows:1},flows:[{id:'flow'}]})); click('Download JSON'); await settle(); expect(create).toHaveBeenCalledOnce();
   exported.mockImplementation(send({...data,schema:'huddle.feedback.v3',counts:{...data.counts,flows:2},flows:[{id:'flow'}]})); click('Download JSON'); await settle(); expect(create).toHaveBeenCalledOnce(); widget!.destroy();
 });
+it('keeps a section open when the panel redraws before the browser reports the toggle',async()=>{
+ await open(new TestAdapter());const summary=()=>[...root().querySelectorAll<HTMLElement>('summary')].find(item=>item.textContent==='Choose what to include')!;expect(summary()).toBeDefined();
+ const before=summary();before.click();click('Import');click('Export');await settle();expect(summary()).not.toBe(before);expect(summary().closest('details')!.open).toBe(true);
+});

@@ -28,3 +28,10 @@ it('retains the name and onboarding after a failed update and completes only aft
 it('does not complete onboarding for a different actor after a pending name update resolves',async()=>{
  const adapter=new TestAdapter(),list=vi.spyOn(adapter,'list');let release=()=>{};const change=vi.fn(()=>new Promise<void>(done=>{release=done;}));widget=mount(options(adapter,change));widget.open();await settle();fill('Old pending name');click('Continue');await settle();adapter.actor={id:'other-reviewer',name:'Other Otter'};release();await settle();expect(field().placeholder).toBe('Other Otter');expect(field().value).toBe('');expect(root().querySelector('h3')?.textContent).toBe('Welcome to Huddle');expect(list).not.toHaveBeenCalled();click('Continue');await settle();expect(root().querySelector('.panel.onboarding')).toBeNull();expect(change).toHaveBeenCalledOnce();
 });
+it('keeps the first + press through the name prompt and starts picking an element straight away',async()=>{
+ const heading=document.createElement('h1');heading.textContent='Pricing';document.body.append(heading);const adapter=new TestAdapter(),change=vi.fn(async()=>{});widget=mount({...options(adapter,change),launcher:'floating'});await settle();
+ click('Add pinned comment');await settle();expect(root().querySelector('.panel.onboarding')).not.toBeNull();fill('Ada');click('Continue');await settle();expect(root().querySelector('.panel.onboarding')).toBeNull();expect(root().textContent).toContain('Escape');
+});
+it('forgets the pending pin when the reviewer collapses the prompt instead of answering it',async()=>{
+ const adapter=new TestAdapter();widget=mount({...options(adapter,vi.fn(async()=>{})),launcher:'floating'});await settle();click('Add pinned comment');await settle();widget.collapse();widget.open();await settle();click('Continue');await settle();expect(root().querySelector('.panel.onboarding')).toBeNull();expect(root().querySelector('.pick-hint,.hint')).toBeNull();
+});
