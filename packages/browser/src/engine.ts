@@ -131,7 +131,7 @@ export function mountForOwner(options: HuddleOptions,owner?: symbol): Huddle {
   function openTransfers() {persistDraft(); if(transfers) {transfers.open(); return;} if(transfersLoading) return; transfersLoading = true; void loadTransfers().then(module => {if(destroyed) return; sheet(module.css); transfers ??= module.createTransfers(transferHost); transfers.open();},setError).finally(() => {transfersLoading = false;});}
   function loadViews() {if(views || !(['flows','triage','journey'] as const).some(name => settings.capabilities?.[name] !== false)) return; void loadFlows().then(module => {if(destroyed || views) return; sheet(module.css); views = module.createViews(viewsHost); views.navigated(); if(session) void views.resume(); render();},error => {console.warn('Huddle could not load flows, triage and journey.',error);});} // starts at mount: the journey trail records before the panel opens
   function render() {
-    if (destroyed) return; if(!mentions&&!mentionsLoad&&session&&capability('mentions')&&capability('directory')&&adapter.directory)mentionsLoad=loadMentions().then(module=>{mentions=module;},notify); // preload before the first composer
+    if (destroyed || presentation.hold(render)) return; if(!mentions&&!mentionsLoad&&session&&capability('mentions')&&capability('directory')&&adapter.directory)mentionsLoad=loadMentions().then(module=>{mentions=module;},notify); // preload before the first composer
     if(!floating()&&highlight.classList.contains('composing')){highlight.classList.remove('composing');highlight.hidden=true;}
     host.toggleAttribute('data-huddle-open',opened || pinning);
     host.toggleAttribute('data-huddle-collapsed',opened && collapsed && !pinning);

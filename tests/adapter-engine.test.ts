@@ -138,3 +138,9 @@ it('keeps the save confirmation through the poll that the save itself triggers',
   const before = changes.mock.calls.length; await vi.advanceTimersByTimeAsync(1000); expect(changes.mock.calls.length).toBeGreaterThan(before); expect(text()).toContain('Comment saved.');
   await vi.advanceTimersByTimeAsync(20000); expect(text()).not.toContain('Comment saved.');
 });
+it('does not redraw the dock while it is being dragged, then catches up',async () => {
+  const adapter = new TestAdapter(), changes = vi.spyOn(adapter,'changes'); widget = mount(options(adapter)); widget.open(); await settle(); widget.collapse(); await settle();
+  const dock = root().querySelector('.review-dock')!, handle = dock.querySelector<HTMLElement>('.drag-handle')!; handle.setPointerCapture = () => {}; const fire = (type: string) => handle.dispatchEvent(Object.assign(new MouseEvent(type,{clientX: 400,clientY: 300,cancelable: true}),{pointerId: 1,isPrimary: true}));
+  fire('pointerdown'); fire('pointermove'); const before = changes.mock.calls.length; await vi.advanceTimersByTimeAsync(25000); expect(changes.mock.calls.length).toBeGreaterThan(before); expect(root().querySelector('.review-dock')).toBe(dock);
+  fire('pointerup'); expect(root().querySelector('.review-dock')).not.toBe(dock); expect(root().querySelectorAll('.review-dock')).toHaveLength(1);
+});

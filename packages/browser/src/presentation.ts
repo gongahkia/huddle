@@ -3,7 +3,7 @@ type Position={x:number;y:number};
 type Surface='dock'|'panel';
 export function createPresentation(surface:HTMLElement,signal:AbortSignal,store:LocalStore) {
   let dockLife=new AbortController();
-  let frame=0,previous:HTMLElement|undefined,transition=false;
+  let held:(()=>void)|undefined,dragging=false,frame=0,previous:HTMLElement|undefined,transition=false;
   const positions:Partial<Record<Surface,Position>>={};
   const animations=new Set<Animation>(),ghosts=new Set<HTMLElement>();
   const still=()=>!!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -19,9 +19,9 @@ export function createPresentation(surface:HTMLElement,signal:AbortSignal,store:
     dockLife.abort();dockLife=new AbortController();const dockSignal=AbortSignal.any([signal,dockLife.signal]),docks=kind==='dock';
     place(dock,kind);let drag:{id:number;x:number;y:number;moved?:boolean}|undefined;
     handle.title='Drag to move. Arrow keys move; Home resets.';handle.setAttribute('aria-keyshortcuts','ArrowUp ArrowDown ArrowLeft ArrowRight Home');
-    handle.addEventListener('pointerdown',event=>{if(event.button!==0||!event.isPrimary)return;event.preventDefault();const rect=handle.getBoundingClientRect();drag={id:event.pointerId,x:(event.clientX-rect.left)/Math.max(1,rect.width),y:(event.clientY-rect.top)/Math.max(1,rect.height)};handle.setPointerCapture(event.pointerId);dock.classList.add('dragging');},{signal:dockSignal});
+    handle.addEventListener('pointerdown',event=>{if(event.button!==0||!event.isPrimary)return;event.preventDefault();const rect=handle.getBoundingClientRect();drag={id:event.pointerId,x:(event.clientX-rect.left)/Math.max(1,rect.width),y:(event.clientY-rect.top)/Math.max(1,rect.height)};handle.setPointerCapture(event.pointerId);dragging=docks;dock.classList.add('dragging');},{signal:dockSignal});
     handle.addEventListener('pointermove',event=>{if(drag?.id!==event.pointerId)return;drag.moved=true;const x=event.clientX,side:Side=!docks?undefined:x<56?'left':x>innerWidth-56?'right':undefined;if(docks)shape(dock,side);move(dock,x-handle.offsetLeft-drag.x*handle.offsetWidth,event.clientY-handle.offsetTop-drag.y*handle.offsetHeight,kind,side);},{signal:dockSignal}); // the grip stays under the pointer through a change of shape
-    const end=()=>{const moved=drag?.moved;drag=undefined;dock.classList.remove('dragging');if(moved&&docks&&!sideOf(kind)){const side=near(dock);if(side)move(dock,0,dock.offsetTop,kind,side);}};handle.addEventListener('pointerup',end,{signal:dockSignal});handle.addEventListener('pointercancel',end,{signal:dockSignal});handle.addEventListener('lostpointercapture',end,{signal:dockSignal});
+    const end=()=>{const moved=drag?.moved;drag=undefined;dock.classList.remove('dragging');if(moved&&docks&&!sideOf(kind)){const side=near(dock);if(side)move(dock,0,dock.offsetTop,kind,side);}dragging=false;const run=held;held=undefined;run?.();};handle.addEventListener('pointerup',end,{signal:dockSignal});handle.addEventListener('pointercancel',end,{signal:dockSignal});handle.addEventListener('lostpointercapture',end,{signal:dockSignal});
     handle.addEventListener('keydown',event=>{
       const direction:Record<string,Position>={ArrowUp:{x:0,y:-1},ArrowDown:{x:0,y:1},ArrowLeft:{x:-1,y:0},ArrowRight:{x:1,y:0}},delta=direction[event.key];
       if(event.key==='Home'){event.preventDefault();delete positions[kind];store.remove(kind+'-position');Object.assign(dock.style,{right:'',bottom:'',left:'',top:''});place(dock,kind);}
@@ -35,5 +35,5 @@ export function createPresentation(surface:HTMLElement,signal:AbortSignal,store:
   function finish(ui:HTMLElement) {const next=ui.firstElementChild as HTMLElement|null;if(!transition||!next){previous=undefined;return;}if(previous){const ghost=previous;ghost.inert=true;ghost.setAttribute('aria-hidden','true');ghost.classList.add('transition-ghost');for(const node of [ghost,...ghost.querySelectorAll('[id]')])node.removeAttribute('id');ghosts.add(ghost);surface.append(ghost);animate(ghost,[{opacity:1,transform:'translateY(0) scale(1)'},{opacity:0,transform:ghost.classList.contains('panel')?'translateX(28px)':'translateY(12px) scale(.96)'}],()=>{ghost.remove();ghosts.delete(ghost);});}animate(ui,[{opacity:0,transform:next.classList.contains('panel')?'translateX(28px)':'translateY(12px) scale(.96)'},{opacity:1,transform:'translate(0) scale(1)'}]);previous=undefined;transition=false;}
   window.addEventListener('resize',()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{frame=0;for(const [selector,kind] of [['.review-dock','dock'],['.panel','panel']] as const){const dock=surface.querySelector<HTMLElement>(selector);if(dock)place(dock,kind);}});},{signal});
   signal.addEventListener('abort',()=>{cancelAnimationFrame(frame);for(const animation of animations)animation.cancel();for(const ghost of ghosts)ghost.remove();animations.clear();ghosts.clear();},{once:true});
-  return {attach,begin,finish};
+  return {attach,begin,finish,hold:(run:()=>void)=>{if(dragging)held=run;return dragging;}}; // a redraw waits until the dock is let go, or it would drop the drag
 }

@@ -20,6 +20,7 @@
 ### Fixed
 - A first-time visitor's **+** now continues to picking an element after the name prompt.
 - Site-wide CSS such as `div{display:none!important}` no longer hides or restyles the widget.
+- A background refresh no longer interrupts dragging the dock.
 - Typing in the widget no longer triggers the site's own keyboard shortcuts.
 - "Comment saved." stays on screen instead of vanishing when the save triggers a background refresh.
 - Sections of the import panel no longer close by themselves just after being opened.
