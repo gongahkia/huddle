@@ -58,7 +58,7 @@ export function attachmentConformance(name: string,fixture: () => Promise<Storag
       const ref = await upload(), saved = await store.create(scope,input({attachmentIds: [ref.id]}),signal()), selection = {workspace: 'team',environments: ['preview']};
       const plain = parseFeedbackSnapshot(await downloadText(await store.export(selection,'json',signal())));
       expect(plain.schema).toBe('huddle.feedback.v3'); expect(plain.counts.attachments).toBe(1); expect(plain.attachments).toEqual([ref]);
-      const markdown = await downloadText(await store.export(selection,'markdown',signal())); expect(markdown).toContain('1 attachment references'); expect(markdown).toContain(ref.digest);
+      const markdown = await downloadText(await store.export(selection,'markdown',signal())); expect(markdown).toContain('1 screenshot'); expect(markdown).toContain(`Screenshot \`${ref.id}\``);
       const full = await downloadText(await store.export({...selection,includeAttachments: true},'json',signal())), embedded = parseFeedbackSnapshot(full);
       expect(Buffer.from(embedded.attachments![0].data!,'base64')).toEqual(Buffer.from(image));
       // restore into another environment of the same dataset

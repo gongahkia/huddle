@@ -129,7 +129,7 @@ export function flowConformance(name: string,fixture: () => Promise<StorageFixtu
       const partial = JSON.parse(text); expect(partial.schema).toBe('huddle.feedback.v2'); expect(partial.flows).toBeUndefined(); expect(partial.threads.every((item: {flowId?: string}) => item.flowId === undefined)).toBe(true);
       const markdown = await s.export({workspace: scope.workspace,environments: [scope.environment]},'markdown',signal()); let md = '';
       for await (const chunk of markdown.chunks) md += new TextDecoder().decode(chunk);
-      expect(md).toContain('## Flow: Checkout 汉字'); expect(md).toContain('1 flows');
+      expect(md).toContain('## Flow: Checkout 汉字'); expect(md).toContain('1 flow');
       const target = {workspace: 'imported',environment: 'preview'}, upload = await s.stageImport(target,uploadBytes(file),signal());
       const preview = await s.previewImport(target,{...upload,mapping: emptyMapping()},signal()); expect(preview.counts).toEqual(file.counts);
       const done = await finishImport(s,target,{previewId: preview.id,digest: preview.digest,idempotencyKey: 'flows'},signal());
