@@ -1,6 +1,7 @@
 import type {ActivityEvent,Attribution,Comment,Identity,Thread} from '../collaboration';
+export type ActivityContext = {thread(): Promise<{thread: Thread; comments: Comment[]} | undefined>}; // reads committed feedback for trusted host code; comments are the latest 50, oldest first
 export type ActivityOptions = {
-  onActivity?: (event: ActivityEvent) => void | Promise<void>; // called after commit; never rolls back feedback
+  onActivity?: (event: ActivityEvent,context: ActivityContext) => void | Promise<void>; // called after commit; never rolls back feedback
   onActivityError?: (error: unknown,event: ActivityEvent) => void; // defaults to console.error
 };
 export function recipients(actor: Identity,...people: (Attribution | null | undefined)[]): Identity[] {
@@ -9,10 +10,10 @@ export function recipients(actor: Identity,...people: (Attribution | null | unde
   return [...seen.values()];
 }
 export const participants = (thread: Thread,...extra: (Attribution | null)[]) => [thread.createdBy,thread.assignee,...extra];
-export async function announce(options: ActivityOptions,events: ActivityEvent[]) {
+export async function announce(options: ActivityOptions,events: ActivityEvent[],contextFor: (event: ActivityEvent) => ActivityContext) {
   if (!options.onActivity) return;
   for (const event of events) {
-    try {await options.onActivity(structuredClone(event));}
+    try {await options.onActivity(structuredClone(event),contextFor(event));}
     catch (error) {try {(options.onActivityError ?? ((value: unknown) => console.error('Huddle activity hook failed',value)))(error,event);} catch { /* reporting must not fail a committed mutation */ }}
   }
 }

@@ -11,7 +11,7 @@ import { exportFeedback } from './export';
 import { FeedbackImports, type TransferOptions } from './import';
 import { Attachments, type UploadInput } from './attachments';
 export type { TransferOptions } from './import';
-export type { ActivityOptions } from './activity';
+export type { ActivityContext, ActivityOptions } from './activity';
 export type StoreOptions = TransferOptions & ActivityOptions;
 export type { AttachmentOptions } from './attachments';
 export type { Backend, Collection, TemporaryCollection, RemovableCollection, RecordValue, Scan, Transaction } from './backend';
@@ -218,7 +218,10 @@ export class ReviewStore {
             await tx.put('requests', { ...access.scope, id: key, time: timestamp(), actorId: access.actor.id, data: { hash, threadId: id } }, true);
             return read(tx, id);
         });
-        await announce(this.activity, events);
+        await announce(this.activity, events, event => ({ thread: () => this.backend.snapshot(AbortSignal.timeout(5000), async (tx) => {
+            const row = event.threadId ? await tx.get<Thread>('threads', event.scope, event.threadId) : undefined;
+            return row && { thread: row.data, comments: (await tx.scan<Comment>('comments', event.scope, { threadId: row.id, direction: 'desc', limit: 50 })).map(item => item.data).reverse() };
+        }) }));
         return detail;
     }
     private async mutate(access: Access, operation: string, idempotencyKey: string, payload: unknown, signal: AbortSignal, run: (tx: Transaction, emit: Emit) => Promise<Thread>): Promise<Detail> {
