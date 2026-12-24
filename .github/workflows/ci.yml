@@ -115,6 +115,7 @@ jobs:
       - run: pnpm test
       - run: pnpm test:storage:sqlite
       - run: pnpm build
+      - run: npx --yes node@22.13.1 scripts/node-floor.js # oldest supported host runtime
       - run: pnpm build:next
       - run: pnpm build:frameworks
       - run: pnpm check:bundle

@@ -5,7 +5,7 @@ Team mode needs one shared place where every reviewer's feedback lives. Huddle n
 Run the setup command from your server project. It shows this comparison, asks for your framework and store, and generates editable wiring in `huddle/`. It never connects to or changes any storage.
 
 ```sh
-npx huddle init                                   # interactive
+npx huddle init                                   # interactive; needs @huddle/host installed first
 npx huddle init --framework next --storage s3     # non-interactive
 npx huddle options                                # print the comparison only
 ```
@@ -30,7 +30,7 @@ Generated files: `storage.ts` (store, authorization callback, mutation check), `
 
 ### SQLite file
 
-- **Pros:** keeps feedback outside your app database; no driver or service (built into Node 24).
+- **Pros:** keeps feedback outside your app database; no driver or service (built into Node 22.13 and later).
 - **Cons:** needs a persistent local disk. Unsuitable for serverless, ephemeral containers or multiple replicas. You back up the file.
 - **Choose it when** you run one long-lived server with a durable volume.
 

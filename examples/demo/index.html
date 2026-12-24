@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Huddle demo: review this page</title>
+<meta name="description" content="Pin feedback to any part of this page, then copy it to your coding agent. Nothing leaves your browser.">
+<style>
+:root{color-scheme:light;--ink:#1d2523;--soft:#59645f;--line:#d9ded8;--accent:#17614e}*{box-sizing:border-box}body{margin:0;background:#f7f8f4;color:var(--ink);font:17px/1.55 ui-sans-serif,system-ui,sans-serif}
+.try{background:var(--ink);color:#f7f8f4;padding:10px 24px;font-size:15px}.try b{font-weight:650}main,nav{max-width:1040px;margin:auto;padding:0 24px}nav{display:flex;gap:24px;align-items:center;height:72px}nav strong{margin-right:auto;font-size:19px}nav a{color:inherit;text-decoration:none}nav a:hover{text-decoration:underline}
+h1{font-size:clamp(38px,6vw,64px);line-height:1.05;letter-spacing:-.035em;margin:72px 0 20px;max-width:14ch}.lead{font-size:20px;color:var(--soft);max-width:52ch;margin:0 0 28px}.cta{display:inline-block;border:0;border-radius:8px;background:var(--accent);color:#fff;font:600 17px/1 inherit;font-family:inherit;padding:16px 22px;cursor:pointer}
+.plans{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:20px;margin:72px 0}.plan{border:1px solid var(--line);border-radius:12px;background:#fff;padding:24px}.plan h2{margin:0;font-size:20px}.price{font-size:34px;letter-spacing:-.02em;margin:10px 0}.plan p:last-child{color:var(--soft);margin:0}
+table{width:100%;border-collapse:collapse;margin:0 0 120px}th,td{text-align:left;padding:14px 8px;border-bottom:1px solid var(--line)}th{color:var(--soft);font-weight:500}
+</style></head><body>
+<p class="try" style="margin:0"><b>This is a live demo.</b> Press + in the corner, then click anything on the page. Feedback stays in your browser.</p>
+<nav aria-label="Main"><strong>Fernway</strong><a href="#plans">Plans</a><a href="#times">Delivery</a></nav>
+<main><h1>Houseplants that survive you.</h1><p class="lead">We send plants matched to your light and your memory. Fernway is a made-up shop with a few deliberate mistakes to comment on.</p><button class="cta" type="button">Find my plant</button>
+<section class="plans" id="plans"><article class="plan"><h2>Sprout</h2><p class="price">$12 / month</p><p>One small plant every month.</p></article><article class="plan"><h2>Canopy</h2><p class="price">$29 / month</p><p>Two medium plants every month.</p></article><article class="plan"><h2>Jungle</h2><p class="price">$24 / month</p><p>Four large plants every month.</p></article></section>
+<h2 id="times">Delivery times</h2><table><thead><tr><th>Region</th><th>Days</th><th>Cost</th></tr></thead><tbody><tr><td>North</td><td>2 to 3</td><td>Free</td></tr><tr><td>South</td><td>3 to 2</td><td>$4</td></tr><tr><td>Islands</td><td>5 to 7</td><td>$9</td></tr></tbody></table></main>
+<script src="./local-embed.js" data-local data-namespace="huddle-demo"></script></body></html>
