@@ -84,3 +84,9 @@ test('local review edits, reacts, searches and deletes in browser storage withou
  const revised=page.locator('article.comment').filter({hasText:'Local revised note'});await expect(revised.getByRole('button',{name:'Eyes: 1, including you',exact:true})).toBeVisible();
  await revised.getByRole('button',{name:'Delete comment',exact:true}).click();await page.getByRole('button',{name:'Delete',exact:true}).click();await expect(page.locator('article.comment.deleted')).toHaveCount(1);expect(api).toEqual([]);
 });
+test('a refresh that lands while a button is held down does not swallow the click',async({page})=>{
+ await localPage(page);await join(page);await page.getByRole('button',{name:'Add page-wide comment',exact:true}).click();await page.getByLabel('Your comment',{exact:true}).fill('Hold steady');await page.getByRole('button',{name:'Post comment',exact:true}).click();await expect(page.getByText('Comment saved.',{exact:true})).toBeVisible();
+ const add=page.locator('article.comment').getByRole('button',{name:'Add reaction',exact:true});await expect(page.getByText('Comment saved.',{exact:true})).toHaveCount(0,{timeout:15000});await add.hover();await page.mouse.down();
+ await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await page.waitForTimeout(700);await page.mouse.up();
+ await expect(page.getByRole('button',{name:'Eyes',exact:true})).toBeVisible();
+});
